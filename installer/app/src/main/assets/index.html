@@ -41,6 +41,7 @@ h2{font-size:13px;text-transform:uppercase;letter-spacing:.08em;color:var(--dim)
 .btn.danger{color:var(--bad)}
 .btn.sm{padding:7px 11px;font-size:13px;border-radius:10px}
 .btn.block{width:100%}
+.grid2 .btn{white-space:normal;min-width:0}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .grid3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px}
 input[type=text],input[type=number],input[type=url]{width:100%;background:#0b0f16;border:1px solid var(--line);
@@ -251,12 +252,13 @@ ol{padding-left:20px;margin:6px 0} ol li{margin:4px 0}
 
 <!-- ======================= TOOLS ======================= -->
 <section class="tab" id="tab-tools">
+  <h2 class="row"><span class="grow">Tweaks <span class="tag" id="tweakKind"></span></span><button class="btn sm" onclick="loadTweaks()">↻</button></h2>
+  <div id="tweakList"><div class="card empty">Connect to a device to see tweaks for it.</div></div>
+
   <h2>Quick actions</h2>
   <div class="grid2">
     <button class="btn" onclick="screenshot()">📸 Screenshot</button>
     <button class="btn" onclick="deviceInfo()">ℹ Device info</button>
-    <button class="btn" onclick="run('pm trim-caches 999G && echo Caches cleared','Clear caches')">🧹 Clear all caches</button>
-    <button class="btn" onclick="run('am kill-all && echo Background apps stopped','Stop background apps')">🛑 Stop bg apps</button>
     <button class="btn" onclick="run('am start -a android.settings.SETTINGS','Open Settings')">⚙ Open TV Settings</button>
     <button class="btn" onclick="run('am start -a android.settings.APPLICATION_DEVELOPMENT_SETTINGS','Developer options')">🛠 Developer options</button>
     <button class="btn" onclick="confirmBox('Restart the TV?','The ADB connection will drop. Reconnect after it boots.','Restart',()=>run('reboot','Restart'))">🔄 Restart TV</button>
@@ -308,7 +310,7 @@ ol{padding-left:20px;margin:6px 0} ol li{margin:4px 0}
   <button data-tab="files" onclick="go('files')">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>Files</button>
   <button data-tab="tools" onclick="go('tools')">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m4 17 6-6-6-6M12 19h8"/></svg>ADB</button>
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m4 17 6-6-6-6M12 19h8"/></svg>Tools</button>
 </nav>
 
 <script>
@@ -360,6 +362,7 @@ function go(tab) {
   if (tab === "apps" && connected() && !apps.loadedFor) loadApps();
   if (tab === "install" && !storeLoaded) loadStore();
   if (tab === "files" && connected() && files.loadedFor !== conn.target) openDir(files.path);
+  if (tab === "tools" && connected() && tweaks.loadedFor !== conn.target) loadTweaks();
 }
 window.appBack = () => {
   if ($("modal").classList.contains("show")) { closeModal(); return true; }
@@ -424,9 +427,10 @@ async function connectTo(i) {
     const isFire = /amazon/i.test(info.manufacturer) || /^AFT/i.test(info.model);
     d.model = (isFire ? "Amazon " : (info.manufacturer ? info.manufacturer + " " : "")) + info.model;
     d.kind = isFire ? "fire" : "tv";
+    conn.kind = d.kind;
     saveDevices(devices);
     setConnected(d);
-    apps.loadedFor = null;
+    apps.loadedFor = null; tweaks.loadedFor = null;
     toast("Connected to " + (d.name || d.ip));
   } catch (e) { hideBusy(); setConnected(null); errorBox("Couldn't connect", e.message); }
 }
@@ -813,6 +817,101 @@ function deleteFiles(idx) {
     }, true);
 }
 
+/* ---------- tweaks ---------- */
+// Each tweak: read = shell printing the current value; options = [label, value, command].
+// "both" = Fire TV and onn/Google TV; "fire" = Fire TV only; "tv" = onn / Google TV only.
+const ANIM = v => `settings put global window_animation_scale ${v}; settings put global transition_animation_scale ${v}; settings put global animator_duration_scale ${v}`;
+const FIRE_OTA = ["com.amazon.device.software.ota", "com.amazon.device.software.ota.override", "com.amazon.tv.forcedotaupdater.v2"];
+const TWEAKS = [
+  { id: "anim", on: "both", title: "Menu animations", desc: "Turning animations down makes menus feel much snappier on slow sticks.",
+    read: "settings get global animator_duration_scale",
+    options: [["Off", "0", ANIM("0")], ["Fast", "0.5", ANIM("0.5")], ["Normal", "1", ANIM("1")]] },
+  { id: "density", on: "both", title: "Screen size (density)", desc: "“Compact” fits more on screen; “Large” makes everything bigger. Default puts it back.",
+    read: "wm density | tail -1 | grep -o '[0-9]*$'; wm density | grep -q Override && echo ov || echo def",
+    current: out => /def/.test(out) ? "reset" : (out.match(/^\d+/m) || [""])[0],
+    options: [["Compact", "240", "wm density 240"], ["Medium", "280", "wm density 280"], ["Large", "360", "wm density 360"], ["Default", "reset", "wm density reset"]] },
+  { id: "font", on: "both", title: "Text size", desc: "Makes text easier to read from the couch.",
+    read: "settings get system font_scale",
+    current: out => { const v = parseFloat(out); return isNaN(v) || v === 1 ? "1.0" : String(v); },
+    options: [["Normal", "1.0", "settings put system font_scale 1.0"], ["Large", "1.15", "settings put system font_scale 1.15"], ["Huge", "1.3", "settings put system font_scale 1.3"]] },
+  { id: "playprotect", on: "tv", title: "Play Protect check for ADB installs", desc: "Off lets apps like TiviMate install from this app. (KK Installer also turns it off automatically when an install gets blocked.)",
+    read: "settings get global verifier_verify_adb_installs",
+    current: out => out.trim() === "0" ? "0" : "1",
+    options: [["Off", "0", "settings put global verifier_verify_adb_installs 0; settings put global package_verifier_enable 0"], ["On", "1", "settings put global verifier_verify_adb_installs 1; settings put global package_verifier_enable 1"]] },
+  { id: "saver", on: "tv", title: "Screensaver", desc: "Turn off the Google TV screensaver/ambient mode so the screen stays on what you're watching.",
+    read: "settings get secure screensaver_enabled",
+    current: out => out.trim() === "0" ? "0" : "1",
+    options: [["Off", "0", "settings put secure screensaver_enabled 0"], ["On", "1", "settings put secure screensaver_enabled 1"]] },
+  { id: "ads", on: "fire", title: "Interest-based ads", desc: "Stops Amazon using your viewing to target ads.",
+    read: "settings get secure limit_ad_tracking",
+    current: out => out.trim() === "1" ? "1" : "0",
+    options: [["Off", "1", "settings put secure limit_ad_tracking 1"], ["On", "0", "settings put secure limit_ad_tracking 0"]] },
+  { id: "ota", on: "fire", title: "Automatic Fire OS updates", desc: "Blocking stops surprise system updates that can change menus or break sideloading. Allow puts updates back. Some newer Fire OS versions won't let this be blocked.",
+    read: "pm list packages -d | grep -c 'software.ota\\|forcedotaupdater'",
+    current: out => parseInt(out, 10) > 0 ? "off" : "on",
+    options: [["Block", "off", FIRE_OTA.map(p => `pm disable-user --user 0 ${p}`).join("; ")],
+              ["Allow", "on", FIRE_OTA.map(p => `pm enable ${p}`).join("; ")]] },
+  { id: "unknown", on: "fire", title: "Apps from unknown sources (older Fire OS)", desc: "Needed on older Fire Sticks so the stick itself can install apps (for example, the Kable Killers in-app updater). Newer Fire OS asks per app instead.",
+    read: "settings get secure install_non_market_apps",
+    current: out => out.trim() === "1" ? "1" : "0",
+    options: [["On", "1", "settings put secure install_non_market_apps 1"], ["Off", "0", "settings put secure install_non_market_apps 0"]] },
+];
+const ACTIONS = [
+  { on: "both", label: "🏠 Restart home screen", cmd: k => "am force-stop " + (k === "fire" ? "com.amazon.tv.launcher" : "com.google.android.apps.tv.launcherx") + "; input keyevent 3; echo Home screen restarted" },
+  { on: "both", label: "🧹 Clear all app caches", cmd: () => "pm trim-caches 999G && echo Caches cleared" },
+  { on: "both", label: "🛑 Stop background apps", cmd: () => "am kill-all && echo Background apps stopped" },
+  { on: "both", label: "🚀 Open Kable Killers TV", cmd: () => "monkey -p com.kablekillers.tv -c android.intent.category.LEANBACK_LAUNCHER 1 2>&1 | tail -1" },
+];
+const tweaks = { loadedFor: null, state: {} };
+const tweakApplies = t => t.on === "both" || t.on === (conn && conn.kind || "tv");
+async function loadTweaks() {
+  if (!requireConn()) return;
+  const kind = conn.kind || "tv";
+  $("tweakKind").textContent = kind === "fire" ? "Fire TV" : "onn / Google TV";
+  const list = TWEAKS.filter(tweakApplies);
+  $("tweakList").innerHTML = `<div class="card empty">Reading current settings…</div>`;
+  try {
+    const script = list.map(t => `echo "@@${t.id}"; ${t.read} 2>/dev/null`).join("; ");
+    const out = await call("shell", script);
+    tweaks.state = {};
+    out.split("@@").slice(1).forEach(chunk => {
+      const nl = chunk.indexOf("\n"), id = chunk.slice(0, nl < 0 ? chunk.length : nl).trim(), val = nl < 0 ? "" : chunk.slice(nl + 1).trim();
+      const t = list.find(x => x.id === id);
+      if (t) tweaks.state[id] = t.current ? t.current(val) : (val === "null" || val === "" ? t.options[t.options.length - 1][1] : String(parseFloat(val)));
+    });
+    tweaks.loadedFor = conn.target;
+    renderTweaks();
+  } catch (e) { lostConnection(e); $("tweakList").innerHTML = `<div class="card empty">${esc(e.message)}</div>`; }
+}
+function renderTweaks() {
+  const kind = conn && conn.kind || "tv";
+  const list = TWEAKS.filter(tweakApplies);
+  $("tweakList").innerHTML = list.map(t => `<div class="card">
+      <div class="title" style="white-space:normal">${esc(t.title)}</div>
+      <div class="small" style="margin:2px 0 10px">${esc(t.desc)}</div>
+      <div class="seg">${t.options.map(([label, val], i) => `<button class="${String(tweaks.state[t.id]) === String(val) ? "on" : ""}" onclick="applyTweak('${t.id}',${i})">${esc(label)}</button>`).join("")}</div>
+    </div>`).join("") +
+    `<div class="grid2">${ACTIONS.filter(a => a.on === "both" || a.on === kind).map((a, i) => `<button class="btn" onclick="tweakAction(${ACTIONS.indexOf(a)})">${esc(a.label)}</button>`).join("")}</div>
+     <div class="small" style="margin:10px 4px 0">To remove preinstalled apps you don't use, go to <b>Apps → System</b> and use <b>Disable</b> (you can turn them back on under <b>Disabled</b>).</div>`;
+}
+async function applyTweak(id, i) {
+  const t = TWEAKS.find(x => x.id === id), [label, val, cmd] = t.options[i];
+  showBusy(t.title + ": " + label + "…", -1);
+  try {
+    const out = (await call("shell", "(" + cmd + ") 2>&1")).trim();
+    hideBusy();
+    if (/Error|Exception|denied|not allowed|Unknown/i.test(out)) { errorBox("This TV didn't allow that", out); }
+    else { toast("✓ " + t.title + ": " + label); }
+    loadTweaks();
+  } catch (e) { hideBusy(); lostConnection(e); errorBox("Didn't work", e.message); }
+}
+async function tweakAction(i) {
+  const a = ACTIONS[i];
+  showBusy(a.label.replace(/^\S+\s/, "") + "…", -1);
+  try { const out = (await call("shell", a.cmd(conn.kind) + " 2>&1")).trim(); hideBusy(); toast(/No activities|Error/i.test(out) ? "Kable Killers TV isn't installed on this TV" : (out.split("\n").pop() || "Done"), 3000); }
+  catch (e) { hideBusy(); lostConnection(e); errorBox("Didn't work", e.message); }
+}
+
 /* ---------- tools ---------- */
 function setCmd(c) { $("cmd").value = c; $("cmd").focus(); }
 async function run(cmd, label) {
@@ -843,7 +942,7 @@ function deviceInfo() {
   try { $("footer").textContent = "Kable Killers Installer v" + App.version(); } catch (e) {}
   renderDevices();
   const already = App.connectedTo();
-  if (already) { conn = { target: already, android: "?" }; const d = devices.find(x => x.ip + ":" + (x.port || 5555) === already); setConnected(d || { name: already }); }
+  if (already) { conn = { target: already, android: "?" }; const d = devices.find(x => x.ip + ":" + (x.port || 5555) === already); if (d) conn.kind = d.kind; setConnected(d || { name: already }); }
   showShared();
 })();
 
@@ -854,7 +953,7 @@ function mockBridge() {
     version: () => "preview", connectedTo: () => "", localIp: () => "192.168.1.23", sharedName: () => "",
     connect: (id, ip, port) => later(id, true, { target: ip + ":" + port, manufacturer: "Amazon", model: "AFTKA", android: "9", sdk: "28" }),
     disconnect: () => {}, key: () => {},
-    shell: (id, c) => later(id, true, c.includes("for f in") ? "d|0|Android\nd|0|Download\nd|0|Movies\nf|48213504|app-full-armeabi-v7a-debug.apk\nf|1932735283|Big Movie (2024).mkv\nf|2048|notes.txt\nFREE|/dev/block/dm-0  5.2G  3.9G  1.3G  76% /data" : c.startsWith("pm list") ? "package:com.nuvio.tv\npackage:com.nuvio.ckplayer\npackage:com.netflix.ninja\npackage:org.videolan.vlc\npackage:com.esaba.downloader\n" : "ok\n"),
+    shell: (id, c) => later(id, true, c.includes("@@anim") ? "@@anim\n0.5\n@@density\n320\ndef\n@@font\n1.0\n@@playprotect\n1\n@@saver\n1\n" : c.includes("for f in") ? "d|0|Android\nd|0|Download\nd|0|Movies\nf|48213504|app-full-armeabi-v7a-debug.apk\nf|1932735283|Big Movie (2024).mkv\nf|2048|notes.txt\nFREE|/dev/block/dm-0  5.2G  3.9G  1.3G  76% /data" : c.startsWith("pm list") ? "package:com.nuvio.tv\npackage:com.nuvio.ckplayer\npackage:com.netflix.ninja\npackage:org.videolan.vlc\npackage:com.esaba.downloader\n" : "ok\n"),
     scan: id => later(id, true, [{ip:"192.168.1.50",adb:true,name:"Living Room Fire TV",maker:"Amazon",model:"AFTKA"},{ip:"192.168.1.61",adb:false,name:"Bedroom Fire TV",maker:"Amazon",model:"AFTSS"},{ip:"192.168.1.77",adb:true,name:"",maker:"",model:""}], 1200), probe: id => later(id, false, false),
     fetch: (id, url) => later(id, true, url.endsWith("json") || url.includes("apps.json") ? '{"apps":[{"name":"Nebula","description":"Media player","apkUrl":"https://x/Nebula.apk"}]}' :
       '<a class="card" href="https://x/KK-TV.apk"><div class="icon">📺</div><div class="name">Kable Killers TV</div><div class="desc">For Fire TV, onn and Android TV. Version 1.1.13</div></a><a class="card" href="https://x/KK-Mobile.apk"><div class="icon">📱</div><div class="name">Kable Killers Mobile</div><div class="desc">Phone app</div></a>'),
