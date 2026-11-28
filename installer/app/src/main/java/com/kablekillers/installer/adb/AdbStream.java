@@ -55,6 +55,13 @@ public final class AdbStream implements AutoCloseable {
 
     // ---- used by callers ----
 
+    /** True if the TV answered the open request with a close (refused), not silence. */
+    boolean wasRefused() {
+        synchronized (lock) {
+            return remoteClosed && !opened;
+        }
+    }
+
     boolean awaitOpen(long timeoutMs) {
         long end = System.currentTimeMillis() + timeoutMs;
         synchronized (lock) {

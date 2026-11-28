@@ -170,7 +170,7 @@ public class MainActivity extends Activity {
                     final String remote = "/sdcard/Download/" + name.replace("'", "");
                     adbExec.execute(() -> {
                         try {
-                            AdbSync.push(need(), f, remote, (d, t) -> progress(cb, "Copying", d, t));
+                            withConn(c -> { AdbSync.push(c, f, remote, (d, t) -> progress(cb, "Copying", d, t)); return null; });
                             done(cb, remote);
                         } catch (Exception e) {
                             fail(cb, e);
@@ -185,9 +185,98 @@ public class MainActivity extends Activity {
 
     // ------------------------------------------------------------------ helpers
 
-    private static AdbConnection need() throws IOException {
-        if (conn == null || !conn.isOpen()) throw new IOException("Not connected to a TV. Tap a device first.");
-        return conn;
+    // Last TV connected to, so a dropped link (phone app in the background, Wi-Fi power
+    // saving) can be re-opened silently. The TV already trusts this phone's key.
+    private static String lastHost;
+    private static int lastPort = 5555;
+
+    private interface Op<T> {
+        T run(AdbConnection c) throws IOException;
+    }
+
+    private AdbConnection openConn(String host, int port) throws IOException {
+        AdbKey key = AdbKey.loadOrCreate(new File(getFilesDir(), "adb"));
+        String keyName = "KableKillersInstaller@" + Build.MODEL.replace(' ', '_');
+        return AdbConnection.connect(host, port, key, keyName, () -> event("allowPrompt", new JSONObject()));
+    }
+
+    /** The live connection, reconnecting first if it dropped. Runs on the ADB thread. */
+    private AdbConnection need() throws IOException {
+        if (conn != null && conn.isOpen()) return conn;
+        if (lastHost == null) throw new IOException("Not connected to a TV. Tap a device first.");
+        return reconnect();
+    }
+
+    private AdbConnection reconnect() throws IOException {
+        if (conn != null && conn.isOpen()) return conn;
+        String target = lastHost + ":" + lastPort;
+        connEvent("reconnecting", target);
+        try {
+            if (conn != null) conn.close();
+            conn = openConn(lastHost, lastPort);
+            connectedTo = target;
+            connEvent("connected", target);
+            return conn;
+        } catch (IOException e) {
+            conn = null;
+            connEvent("lost", target);
+            throw new IOException("Lost the connection to the TV and couldn't reconnect. "
+                    + "Make sure it's on and on the same Wi-Fi, then tap it in Devices.", e);
+        }
+    }
+
+    /** Runs an ADB job; if the link turns out to be dead, reconnects once and tries again. */
+    private <T> T withConn(Op<T> op) throws IOException {
+        AdbConnection c = need();
+        try {
+            return op.run(c);
+        } catch (IOException e) {
+            if (c.isOpen() || lastHost == null) throw e; // a real error, not a dropped link
+            return op.run(reconnect());
+        }
+    }
+
+    private void connEvent(String state, String target) {
+        try {
+            event("conn", new JSONObject().put("state", state).put("target", target));
+        } catch (Exception ignored) {
+        }
+    }
+
+    // Keep-alive: a tiny command every 25 s while the app is open stops Wi-Fi power saving
+    // from silently killing the link, and spots a dead link quickly after coming back.
+    private final java.util.concurrent.atomic.AtomicBoolean beatQueued = new java.util.concurrent.atomic.AtomicBoolean();
+    private final Runnable heartbeat = new Runnable() {
+        @Override
+        public void run() {
+            beat();
+            main.postDelayed(this, 25000);
+        }
+    };
+
+    private void beat() {
+        if (lastHost == null || !beatQueued.compareAndSet(false, true)) return;
+        adbExec.execute(() -> {
+            try {
+                withConn(c -> c.shell("echo kk"));
+            } catch (Exception ignored) {
+            } finally {
+                beatQueued.set(false);
+            }
+        });
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        main.removeCallbacks(heartbeat);
+        main.post(heartbeat); // check (and fix) the connection right away, then every 25 s
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        main.removeCallbacks(heartbeat);
     }
 
     private static File lastApk;
@@ -198,7 +287,7 @@ public class MainActivity extends Activity {
         lastName = name;
         adbExec.execute(() -> {
             try {
-                String out = AdbSync.install(need(), apk, (d, t) -> progress(cb, "Sending " + name + " to TV", d, t));
+                String out = withConn(c -> AdbSync.install(c, apk, (d, t) -> progress(cb, "Sending " + name + " to TV", d, t)));
                 done(cb, out);
             } catch (Exception e) {
                 fail(cb, e);
@@ -366,10 +455,10 @@ public class MainActivity extends Activity {
                 try {
                     if (conn != null) conn.close();
                     conn = null;
-                    AdbKey key = AdbKey.loadOrCreate(new File(getFilesDir(), "adb"));
-                    String keyName = "KableKillersInstaller@" + Build.MODEL.replace(' ', '_');
-                    conn = AdbConnection.connect(host, port, key, keyName,
-                            () -> event("allowPrompt", new JSONObject()));
+                    lastHost = null;
+                    conn = openConn(host, port);
+                    lastHost = host;
+                    lastPort = port;
                     connectedTo = host + ":" + port;
                     JSONObject info = new JSONObject();
                     info.put("target", connectedTo);
@@ -390,6 +479,7 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void disconnect() {
+            lastHost = null;
             adbExec.execute(() -> {
                 if (conn != null) conn.close();
                 conn = null;
@@ -401,7 +491,7 @@ public class MainActivity extends Activity {
         public void shell(String cb, String command) {
             adbExec.execute(() -> {
                 try {
-                    done(cb, need().shell(command));
+                    done(cb, withConn(c -> c.shell(command)));
                 } catch (Exception e) {
                     fail(cb, e);
                 }
@@ -413,7 +503,7 @@ public class MainActivity extends Activity {
         public void key(String command) {
             adbExec.execute(() -> {
                 try {
-                    need().shell(command);
+                    withConn(c -> c.shell(command));
                 } catch (Exception e) {
                     toast(e.getMessage());
                 }
@@ -474,12 +564,14 @@ public class MainActivity extends Activity {
         public void screenshot(String cb) {
             adbExec.execute(() -> {
                 try {
-                    AdbConnection c = need();
                     String remote = "/data/local/tmp/kk_shot.png";
-                    c.shell("screencap -p " + remote);
                     File f = new File(getCacheDir(), "shot.png");
-                    AdbSync.pull(c, remote, f);
-                    c.shell("rm -f " + remote);
+                    withConn(c -> {
+                        c.shell("screencap -p " + remote);
+                        AdbSync.pull(c, remote, f);
+                        c.shell("rm -f " + remote);
+                        return null;
+                    });
                     byte[] png = Files.readAllBytes(f.toPath());
                     if (png.length < 100) throw new IOException("The TV didn't give a screenshot (some apps block it).");
                     done(cb, "data:image/png;base64," + Base64.getEncoder().encodeToString(png));

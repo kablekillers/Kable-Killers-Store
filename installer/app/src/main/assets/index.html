@@ -330,6 +330,7 @@ window.kkEvent = (type, d) => {
   if (type === "progress") showBusy(d.label, d.total > 0 ? d.done / d.total : -1, fmtBytes(d.done) + (d.total > 0 ? " of " + fmtBytes(d.total) : ""));
   else if (type === "allowPrompt") showBusy("Look at your TV", -1, "Tap “Always allow from this computer”, then OK.");
   else if (type === "shared") showShared();
+  else if (type === "conn") connState(d.state, d.target);
 };
 function call(method, ...args) {
   const id = "c" + (++cbSeq);
@@ -417,7 +418,7 @@ function saveDevice(idx) {
 }
 function removeDevice(idx) { devices.splice(idx, 1); saveDevices(devices); closeModal(); renderDevices(); }
 
-async function connectTo(i) {
+async function connectTo(i, quiet) {
   const d = devices[i];
   showBusy("Connecting to " + (d.name || d.ip) + "…", -1, "If the TV asks, choose “Always allow”.");
   try {
@@ -430,9 +431,10 @@ async function connectTo(i) {
     conn.kind = d.kind;
     saveDevices(devices);
     setConnected(d);
+    try { localStorage.setItem("kk.last", d.ip + ":" + (d.port || 5555)); } catch (e) {}
     apps.loadedFor = null; tweaks.loadedFor = null;
     toast("Connected to " + (d.name || d.ip));
-  } catch (e) { hideBusy(); setConnected(null); errorBox("Couldn't connect", e.message); }
+  } catch (e) { hideBusy(); setConnected(null); if (quiet) toast("Couldn't reconnect to " + (d.name || d.ip) + ". Tap it to try again.", 4000); else errorBox("Couldn't connect", e.message); }
 }
 function setConnected(d) {
   if (!d) conn = null;
@@ -442,7 +444,14 @@ function setConnected(d) {
   if (conn) { $("connName").textContent = d ? d.name : conn.target; $("connInfo").textContent = (d && d.model ? d.model + " · " : "") + "Android " + conn.android + " · " + conn.target; }
   renderDevices();
 }
-function disconnect() { App.disconnect(); setConnected(null); apps.list = []; renderApps(); toast("Disconnected"); }
+/* Background reconnects from the app (link dropped while the phone app was in the background). */
+function connState(state, target) {
+  if (!conn) return;
+  if (state === "reconnecting") { $("statusText").textContent = "Reconnecting…"; $("status").classList.remove("on"); }
+  else if (state === "connected") { const d = devices.find(x => x.ip + ":" + (x.port || 5555) === target); setConnected(d || { name: target }); }
+  else if (state === "lost") { setConnected(null); toast("Lost the connection to the TV. Tap it in Devices to reconnect.", 4000); }
+}
+function disconnect() { try { localStorage.removeItem("kk.last"); } catch (e) {} App.disconnect(); setConnected(null); apps.list = []; renderApps(); toast("Disconnected"); }
 function errorBox(title, msg) {
   openModal(`<h3>${esc(title)}</h3><p class="small" style="white-space:pre-wrap">${esc(msg)}</p>
     <button class="btn primary block" style="margin-top:12px" onclick="closeModal()">OK</button>`);
@@ -1003,6 +1012,12 @@ function deviceInfo() {
   renderDevices();
   const already = App.connectedTo();
   if (already) { conn = { target: already, android: "?" }; const d = devices.find(x => x.ip + ":" + (x.port || 5555) === already); if (d) conn.kind = d.kind; setConnected(d || { name: already }); }
+  // Android may have closed the app while it was in the background: reconnect to the last TV.
+  if (!already) {
+    let last = null; try { last = localStorage.getItem("kk.last"); } catch (e) {}
+    const i = last ? devices.findIndex(x => x.ip + ":" + (x.port || 5555) === last) : -1;
+    if (i >= 0) connectTo(i, true);
+  }
   showShared();
 })();
 

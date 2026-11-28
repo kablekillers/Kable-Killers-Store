@@ -66,6 +66,7 @@ public final class AdbConnection implements AutoCloseable {
                                         Listener listener) throws IOException {
         Socket s = new Socket();
         s.setTcpNoDelay(true);
+        s.setKeepAlive(true);
         try {
             s.connect(new InetSocketAddress(host, port), 5000);
         } catch (IOException e) {
@@ -180,9 +181,15 @@ public final class AdbConnection implements AutoCloseable {
         AdbStream st = new AdbStream(this, localId);
         streams.put(localId, st);
         send(A_OPEN, localId, 0, (destination + "\0").getBytes(StandardCharsets.UTF_8));
-        if (!st.awaitOpen(15000)) {
+        if (!st.awaitOpen(8000)) {
             streams.remove(localId);
             ensureOpen();
+            if (!st.wasRefused()) {
+                // No answer at all: the Wi-Fi link is dead even though the socket looks open.
+                failure = new IOException("Lost connection to the TV.");
+                close();
+                throw failure;
+            }
             throw new IOException("The TV refused: " + destination);
         }
         return st;
