@@ -190,7 +190,12 @@ public class MainActivity extends Activity {
         return conn;
     }
 
+    private static File lastApk;
+    private static String lastName = "";
+
     private void runInstall(String cb, File apk, String name) {
+        lastApk = apk;
+        lastName = name;
         adbExec.execute(() -> {
             try {
                 String out = AdbSync.install(need(), apk, (d, t) -> progress(cb, "Sending " + name + " to TV", d, t));
@@ -426,6 +431,16 @@ public class MainActivity extends Activity {
                     fail(cb, e);
                 }
             });
+        }
+
+        /** Installs the last APK again (after removing an old copy that was in the way). */
+        @JavascriptInterface
+        public void retryLast(String cb) {
+            if (lastApk == null || !lastApk.exists()) {
+                fail(cb, "Please start the install again.");
+                return;
+            }
+            runInstall(cb, lastApk, lastName);
         }
 
         @JavascriptInterface

@@ -503,8 +503,28 @@ async function doInstall(promise, name) {
     return out;
   } catch (e) {
     hideBusy();
-    if (e.message !== "cancelled") { lostConnection(e); errorBox("Install failed", e.message); }
+    if (e.message !== "cancelled") { lostConnection(e); installError(e, name); }
   }
+}
+/* An install failed: if an old, differently-signed copy is in the way, offer to remove it and retry. */
+function installError(e, name) {
+  const m = e.message.match(/Package (\S+) signatures|UPDATE_INCOMPATIBLE: Package (\S+)/);
+  const pkg = m && (m[1] || m[2]);
+  if (!pkg) { errorBox("Install failed", e.message); return; }
+  openModal(`<h3>An old copy is in the way</h3>
+    <p class="small"><b>${esc(friendly(pkg))}</b> <span style="word-break:break-all">(${esc(pkg)})</span> is already on this TV, but it was signed differently, so it can't be updated in place.</p>
+    <p class="small">Remove the old copy and install the new one? Anything saved only on this TV for that app (logins, local profiles, settings) will be erased.</p>
+    <div class="grid2" style="margin-top:14px"><button class="btn" onclick="closeModal()">Cancel</button>
+    <button class="btn primary" id="replaceBtn">Remove &amp; install</button></div>`);
+  $("replaceBtn").onclick = async () => {
+    closeModal(); showBusy("Removing old " + friendly(pkg) + "…", -1);
+    try {
+      const out = (await call("shell", "pm uninstall " + q(pkg) + " 2>&1")).trim();
+      if (!/Success/.test(out)) { hideBusy(); errorBox("Couldn't remove the old copy", out); return; }
+      apps.loadedFor = null;
+      await doInstall(call("retryLast"), name || friendly(pkg));
+    } catch (err) { hideBusy(); errorBox("Install failed", err.message); }
+  };
 }
 function installUrl(url, name) { if (requireConn()) doInstall(call("installUrl", url, name), name); }
 function installFromUrl() {
@@ -517,7 +537,7 @@ function pickInstall() { if (requireConn()) doInstall(call("pickAndInstall"), "A
 async function pickPush() {
   if (!requireConn()) return;
   try { showBusy("Choose a file…", -1); const r = await call("pickAndPush"); hideBusy(); apps.loadedFor = null; toast(/Success/.test(r) ? "✅ Installed on TV" : "Sent to " + r, 3500); }
-  catch (e) { hideBusy(); if (e.message !== "cancelled") errorBox("Send failed", e.message); }
+  catch (e) { hideBusy(); if (e.message !== "cancelled") { if (/Install failed|signed|split|space|processor/i.test(e.message)) installError(e, "App"); else errorBox("Send failed", e.message); } }
 }
 function showShared() {
   const n = App.sharedName();
@@ -584,15 +604,20 @@ async function loadApps() {
   } catch (e) { lostConnection(e); $("appList").innerHTML = `<div class="card empty">${esc(e.message)}</div>`; }
 }
 const KNOWN = {
-  "com.nuvio": "Kable Killers", "com.nuvio.ckplayer": "Nebula", "com.amazon.venezia": "Amazon Appstore",
+  "com.nuvio": "Nuvio", "com.nuvio.ckplayer": "Nebula", "com.ixolit.ipvanish": "IPVanish", "com.amazon.venezia": "Amazon Appstore",
   "com.netflix.ninja": "Netflix", "com.netflix.mediaclient": "Netflix", "com.google.android.youtube.tv": "YouTube",
   "com.amazon.amazonvideo.livingroom": "Prime Video", "com.disney.disneyplus": "Disney+", "com.hulu.livingroomplus": "Hulu",
   "com.wbd.stream": "Max", "com.spotify.tv.android": "Spotify", "org.videolan.vlc": "VLC", "com.tubitv": "Tubi",
   "ar.tvplayer.tv": "TiviMate", "com.esaba.downloader": "Downloader", "com.ipvanish.app": "IPVanish",
-  "com.peacocktv.peacockandroid": "Peacock", "com.plexapp.android": "Plex", "com.kablekillers.dartball": "Dartball Scorebook"
+  "com.peacocktv.peacockandroid": "Peacock", "com.plexapp.android": "Plex", "com.kablekillers.dartball": "Dartball Scorebook", "com.kablekillers.installer": "KK Installer"
 };
 function friendly(pkg) {
   if (KNOWN[pkg]) return KNOWN[pkg];
+  if (/\.debug$/.test(pkg)) return friendly(pkg.replace(/\.debug$/, "")) + " (test build)";
+  if (pkg.startsWith("com.kablekillers.")) {
+    const rest = pkg.slice(17).split(".")[0];
+    return "Kable Killers " + (rest === "tv" ? "TV" : rest.charAt(0).toUpperCase() + rest.slice(1));
+  }
   for (const k in KNOWN) if (pkg.startsWith(k + ".")) return KNOWN[k];
   const parts = pkg.split(".").filter(p => !/^(com|org|net|tv|app|android|io|de|ar)$/.test(p));
   const w = parts[parts.length - 1] || pkg;
