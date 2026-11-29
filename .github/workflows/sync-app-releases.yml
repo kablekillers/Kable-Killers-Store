@@ -50,6 +50,11 @@ jobs:
               universal = [a for a in apks if "universal" in a["name"]]
               return universal or apks
 
+          def tv_fire_apk(release, tag):
+              # The smaller 32-bit TV APK, which installs on every Fire Stick (and fits when space is tight).
+              wanted = f"Kable-Killers-TV-{tag[1:]}-armeabi-v7a.apk"
+              return [a for a in release["assets"] if a["name"] == wanted]
+
           APPS = [
               {
                   "label": "Kable Killers Mobile",
@@ -62,6 +67,12 @@ jobs:
                   "repo": "kablekillers/NuvioTV",
                   "pick": tv_apk,
                   "card": r'(<a\s+class="card"\s+href=")https://github\.com/kablekillers/NuvioTV/releases/download/v\d+\.\d+\.\d+/[A-Za-z0-9._-]+\.apk("\s*>\s*<div class="icon">📺</div>\s*<div class="name">\s*Kable Killers TV\s*</div>\s*<div class="desc">\s*Kable Killers media app for Fire TV, onn, and Android TV\.\s*Version )\d+\.\d+\.\d+',
+              },
+              {
+                  "label": "Kable Killers TV (Fire Stick)",
+                  "repo": "kablekillers/NuvioTV",
+                  "pick": tv_fire_apk,
+                  "card": r'(<a\s+class="card"\s+href=")https://github\.com/kablekillers/NuvioTV/releases/download/v\d+\.\d+\.\d+/[A-Za-z0-9._-]+\.apk("\s*>\s*<div class="icon">🔥</div>\s*<div class="name">\s*Kable Killers TV \(Fire Stick\)\s*</div>\s*<div class="desc">[^<]*?Version )\d+\.\d+\.\d+',
               },
           ]
 
