@@ -864,6 +864,29 @@ const TWEAKS = [
     // Only touch the helpers if the main updater could be switched off, so nothing is left half-blocked.
     options: [["Block", "off", `out=$(pm disable-user --user 0 ${FIRE_OTA[0]} 2>&1); echo "$out"; case "$out" in *disabled*) ${FIRE_OTA.slice(1).map(p => `pm disable-user --user 0 ${p} 2>&1`).join("; ")};; esac`],
               ["Allow", "on", FIRE_OTA.map(p => `pm enable ${p}`).join("; ")]] },
+  { id: "finish", on: "both", title: "Close apps when you leave them", desc: "Closes an app's screens as soon as you press Home or switch apps, so apps don't sit open in the background. Downside: apps start from their first screen every time you go back (for example, Kable Killers TV reopens at profile/home), and reopen a little slower.",
+    read: "settings get global always_finish_activities",
+    current: out => out.trim() === "1" ? "1" : "0",
+    options: [["Off", "0", "settings put global always_finish_activities 0"], ["On", "1", "settings put global always_finish_activities 1"]] },
+  { id: "freezer", on: "both", minSdk: 30, restart: true, title: "Freeze background apps", desc: "Apps you've left stop using the processor until you go back to them. Keeps the stick snappy without closing anything. Takes effect after a restart.",
+    read: "settings get global cached_apps_freezer",
+    current: out => out.trim() === "enabled" ? "enabled" : "default",
+    options: [["Normal", "default", "settings put global cached_apps_freezer device_default"], ["On", "enabled", "settings put global cached_apps_freezer enabled"]] },
+  { id: "cached", on: "both", minSdk: 29, title: "Background app limit", desc: "How many apps the stick keeps in memory after you leave them. Lower frees memory for the app you're using. Some updates can reset this.",
+    read: "device_config get activity_manager max_cached_processes",
+    current: out => { const v = parseInt(out, 10); return v === 4 ? "4" : v === 8 ? "8" : "normal"; },
+    options: [["Normal", "normal", "device_config delete activity_manager max_cached_processes"],
+              ["Low", "8", "device_config set_sync_disabled_for_tests persistent 2>/dev/null; device_config put activity_manager max_cached_processes 8"],
+              ["Very low", "4", "device_config set_sync_disabled_for_tests persistent 2>/dev/null; device_config put activity_manager max_cached_processes 4"]] },
+  { id: "cec", on: "both", title: "TV power sync (HDMI-CEC)", desc: "On: turning the stick on wakes the TV, turning the TV off puts the stick to sleep, and the stick's remote can control TV volume/power (if the TV supports HDMI-CEC).",
+    read: "settings get global hdmi_control_enabled",
+    current: out => out.trim() === "0" ? "0" : "1",
+    options: [["On", "1", "settings put global hdmi_control_enabled 1; settings put global hdmi_control_auto_wakeup_enabled 1; settings put global hdmi_control_auto_device_off_enabled 1"],
+              ["Off", "0", "settings put global hdmi_control_enabled 0"]] },
+  { id: "wifiscan", on: "both", title: "Wi-Fi background scanning", desc: "Stops the stick constantly scanning for other Wi-Fi networks, which can cause small stutters on some sticks.",
+    read: "settings get global wifi_scan_always_enabled",
+    current: out => out.trim() === "0" ? "0" : "1",
+    options: [["Off", "0", "settings put global wifi_scan_always_enabled 0"], ["On", "1", "settings put global wifi_scan_always_enabled 1"]] },
   { id: "unknown", on: "fire", title: "Apps from unknown sources (older Fire OS)", desc: "Needed on older Fire Sticks so the stick itself can install apps (for example, the Kable Killers in-app updater). Newer Fire OS asks per app instead.",
     read: "settings get secure install_non_market_apps",
     current: out => out.trim() === "1" ? "1" : "0",
@@ -876,7 +899,8 @@ const ACTIONS = [
   { on: "both", label: "🚀 Open Kable Killers TV", cmd: () => "monkey -p com.kablekillers.tv -c android.intent.category.LEANBACK_LAUNCHER 1 2>&1 | tail -1" },
 ];
 const tweaks = { loadedFor: null, state: {} };
-const tweakApplies = t => t.on === "both" || t.on === (conn && conn.kind || "tv");
+const tweakApplies = t => (t.on === "both" || t.on === (conn && conn.kind || "tv")) &&
+  (!t.minSdk || !conn || !parseInt(conn.sdk, 10) || parseInt(conn.sdk, 10) >= t.minSdk);
 async function loadTweaks() {
   if (!requireConn()) return;
   const kind = conn.kind || "tv";
@@ -932,6 +956,7 @@ async function applyTweak(id, i) {
         "This Fire TV's software locks the system update service, so updates can't be blocked over ADB. Nothing was changed.\n\nTip: Fire TV only installs updates when it restarts or sits idle overnight. Leaving it plugged in and connected doesn't make updates happen sooner.");
     }
     else if (/Error|Exception|denied|not allowed|Unknown/i.test(out)) { errorBox("This TV didn't allow that", cleanErr(out)); }
+    else if (t.restart) { confirmBox(t.title + ": " + label, "This takes effect after the TV restarts. Restart it now?", "Restart TV", () => run("reboot", "Restart")); }
     else { toast("✓ " + t.title + ": " + label); }
     loadTweaks();
   } catch (e) { hideBusy(); lostConnection(e); errorBox("Didn't work", e.message); }
