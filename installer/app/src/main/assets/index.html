@@ -37,8 +37,9 @@ h2{font-size:13px;text-transform:uppercase;letter-spacing:.08em;color:var(--dim)
 .btn{border:0;border-radius:12px;padding:11px 14px;background:var(--panel2);border:1px solid var(--line);
   font-weight:600;cursor:pointer;transition:transform .08s,background .2s;white-space:nowrap}
 .btn:active{transform:scale(.96)}
-.btn.primary{background:linear-gradient(180deg,var(--blue),var(--blue2));border-color:transparent;box-shadow:0 4px 16px var(--glow)}
+.btn.primary{color:#fff;background:linear-gradient(180deg,var(--blue),var(--blue2));border-color:transparent;box-shadow:0 4px 16px var(--glow)}
 .btn.danger{color:var(--bad)}
+.small .btn:not(.primary){color:var(--text)}
 .btn.sm{padding:7px 11px;font-size:13px;border-radius:10px}
 .btn.block{width:100%}
 .grid2 .btn{white-space:normal;min-width:0}
@@ -883,12 +884,12 @@ async function loadTweaks() {
   $("tweakList").innerHTML = `<div class="card empty">Reading current settings…</div>`;
   try {
     const script = list.map(t => `echo "@@${t.id}"; ${t.read} 2>/dev/null`).join("; ") +
-      `; echo "@@kkhome"; pm list packages ${KKH_PKG} | grep -c ${KKH_PKG}; pm list packages -d | grep -c 'tv.launcherx'`;
+      `; echo "@@kkhome"; pm list packages ${KKH_PKG} | grep -c ${KKH_PKG}; pm list packages -d | grep -c 'tv.launcherx'; pm list packages ${PROJ_PKG} | grep -c ${PROJ_PKG}; ls ${WALL_PATH} 2>/dev/null | grep -c jpg`;
     const out = await call("shell", script);
     tweaks.state = {};
     out.split("@@").slice(1).forEach(chunk => {
       const nl = chunk.indexOf("\n"), id = chunk.slice(0, nl < 0 ? chunk.length : nl).trim(), val = nl < 0 ? "" : chunk.slice(nl + 1).trim();
-      if (id === "kkhome") { const n = val.split("\n").map(x => parseInt(x, 10) || 0); tweaks.home = { installed: n[0] > 0, active: n[1] > 0 }; return; }
+      if (id === "kkhome") { const n = val.split("\n").map(x => parseInt(x, 10) || 0); tweaks.home = { installed: n[0] > 0, active: n[1] > 0, proj: n[2] > 0, wall: n[3] > 0 }; return; }
       const t = list.find(x => x.id === id);
       if (t) tweaks.state[id] = t.current ? t.current(val) : (val === "null" || val === "" ? t.options[t.options.length - 1][1] : String(parseFloat(val)));
     });
@@ -900,7 +901,7 @@ async function loadTweaks() {
 function renderTweaks() {
   const kind = conn && conn.kind || "tv";
   const list = TWEAKS.filter(tweakApplies);
-  $("tweakList").innerHTML = homeCard(kind) + list.map(t => isLocked(t.id) && tweaks.state[t.id] !== "off" ? `<div class="card">
+  $("tweakList").innerHTML = projCard(kind) + list.map(t => isLocked(t.id) && tweaks.state[t.id] !== "off" ? `<div class="card">
       <div class="title" style="white-space:normal">${esc(t.title)}</div>
       <div class="small" style="margin:2px 0 0">🔒 Not possible on this Fire TV: Amazon locks this on its newer software.</div></div>` : `<div class="card">
       <div class="title" style="white-space:normal">${esc(t.title)}</div>
@@ -939,6 +940,61 @@ async function tweakAction(i) {
   showBusy(a.label.replace(/^\S+\s/, "") + "…", -1);
   try { const out = (await call("shell", a.cmd(conn.kind) + " 2>&1")).trim(); hideBusy(); toast(/No activities|Error/i.test(out) ? "Kable Killers TV isn't installed on this TV" : (out.split("\n").pop() || "Done"), 3000); }
   catch (e) { hideBusy(); lostConnection(e); errorBox("Didn't work", e.message); }
+}
+
+/* ---------- Projectivy Launcher home screen (onn / Google TV) ---------- */
+const PROJ_PKG = "com.spocky.projengmenu";
+const WALL_PATH = "/sdcard/Pictures/Kable-Killers-Background.jpg";
+function projCard(kind) {
+  if (kind === "fire") return "";
+  const h = tweaks.home || {};
+  const step = (n, done, title, body) => `<div class="row" style="align-items:flex-start;gap:12px;margin-top:12px">
+      <div class="icon" style="width:32px;height:32px;font-size:15px;border-radius:50%;${done ? "background:var(--good);color:#04130a" : ""}">${done ? "✓" : n}</div>
+      <div class="grow"><div class="title" style="white-space:normal;font-size:14.5px">${title}</div><div class="small">${body}</div></div></div>`;
+  return `<div class="card banner">
+    <div class="title" style="white-space:normal">🏠 Kable Killers home screen (Projectivy)</div>
+    <div class="small" style="margin-top:2px">Projectivy Launcher with the Kable Killers wallpaper and Kable Killers TV's rows.</div>
+    ${step(1, h.proj, "Install Projectivy Launcher", h.proj ? "Installed." :
+      `It's free on the Play Store. <button class="btn sm primary" style="margin-top:6px" onclick="projAction('store')">Open it in Play Store on the TV</button><br>Then press <b>Install</b> on the TV and come back here.`)}
+    ${step(2, h.wall, "Kable Killers wallpaper", (h.wall ? "The wallpaper is on the TV. " : `<button class="btn sm primary" style="margin:6px 0" onclick="projAction('wall')">Send wallpaper to TV</button><br>`) +
+      "On the TV, open Projectivy's <b>Settings</b> → <b>Wallpaper</b> and pick <b>Kable-Killers-Background</b> from <b>Pictures</b>.")}
+    ${step(3, h.proj && h.active, "Make it the home screen", !h.proj ? "Do step 1 first." : h.active
+      ? `Projectivy is the home screen. <button class="btn sm" style="margin-top:6px" onclick="projAction('undo')">↩ Back to Google TV home</button>`
+      : `<button class="btn sm primary" style="margin-top:6px" onclick="projAction('use')">Use Projectivy as home screen</button>`)}
+    ${step(4, false, "Kable Killers TV rows", "Continue Watching shows up from Kable Killers TV. In Projectivy, edit the home screen to add Kable Killers TV's rows. (Top 25 Movies and Top 25 TV Shows come with a TV app update.)")}
+    ${h.installed ? `<div class="small" style="margin-top:12px">The earlier Kable Killers Home app is on this TV. <button class="btn sm" onclick="projAction('removeKkh')">Remove it</button></div>` : ""}
+  </div>`;
+}
+async function projAction(act) {
+  try {
+    if (act === "store") {
+      await call("shell", `am start -a android.intent.action.VIEW -d 'market://details?id=${PROJ_PKG}' 2>&1`);
+      toast("Play Store opened on the TV. Press Install there.", 4000); return;
+    }
+    if (act === "wall") {
+      showBusy("Sending wallpaper to the TV…", -1);
+      await call("shell", "mkdir -p /sdcard/Pictures");
+      await call("pushAsset", "kk_background.jpg", WALL_PATH);
+      hideBusy(); toast("✅ Wallpaper sent. Pick it in Projectivy → Settings → Wallpaper.", 4500);
+    } else if (act === "use") {
+      showBusy("Switching home screen…", -1);
+      const extra = tweaks.home && tweaks.home.installed ? [KKH_PKG] : [];
+      const out = await call("shell", GTV_HOME.concat(extra).map(p => `pm disable-user --user 0 ${p} 2>&1`).join("; ") +
+        "; am start -a android.intent.action.MAIN -c android.intent.category.HOME 2>&1");
+      hideBusy();
+      if (/disabled/i.test(out)) toast("✅ Projectivy is now the home screen", 3500);
+      else errorBox("This TV didn't allow switching", cleanErr(out));
+    } else if (act === "undo") {
+      showBusy("Restoring Google TV home…", -1);
+      await call("shell", GTV_HOME.map(p => `pm enable ${p} 2>&1`).join("; ") + "; input keyevent 3");
+      hideBusy(); toast("Google TV home screen is back");
+    } else if (act === "removeKkh") {
+      showBusy("Removing Kable Killers Home…", -1);
+      await call("shell", `pm uninstall ${KKH_PKG} 2>&1`);
+      hideBusy(); toast("Removed");
+    }
+  } catch (e) { hideBusy(); lostConnection(e); errorBox("Didn't work", e.message); }
+  loadTweaks();
 }
 
 /* ---------- Kable Killers Home (custom home screen) ---------- */
@@ -1046,7 +1102,7 @@ function mockBridge() {
     version: () => "preview", connectedTo: () => "", localIp: () => "192.168.1.23", sharedName: () => "",
     connect: (id, ip, port) => later(id, true, { target: ip + ":" + port, manufacturer: "Amazon", model: "AFTKA", android: "9", sdk: "28" }),
     disconnect: () => {}, key: () => {},
-    shell: (id, c) => later(id, true, c.includes("@@anim") ? "@@anim\n0.5\n@@density\n320\ndef\n@@font\n1.0\n@@playprotect\n1\n@@saver\n1\n@@kkhome\n1\n0\n" : c.includes("for f in") ? "d|0|Android\nd|0|Download\nd|0|Movies\nf|48213504|app-full-armeabi-v7a-debug.apk\nf|1932735283|Big Movie (2024).mkv\nf|2048|notes.txt\nFREE|/dev/block/dm-0  5.2G  3.9G  1.3G  76% /data" : c.startsWith("pm list") ? "package:com.nuvio.tv\npackage:com.nuvio.ckplayer\npackage:com.netflix.ninja\npackage:org.videolan.vlc\npackage:com.esaba.downloader\n" : "ok\n"),
+    shell: (id, c) => later(id, true, c.includes("@@anim") ? "@@anim\n0.5\n@@density\n320\ndef\n@@font\n1.0\n@@playprotect\n1\n@@saver\n1\n@@kkhome\n1\n0\n1\n0\n" : c.includes("for f in") ? "d|0|Android\nd|0|Download\nd|0|Movies\nf|48213504|app-full-armeabi-v7a-debug.apk\nf|1932735283|Big Movie (2024).mkv\nf|2048|notes.txt\nFREE|/dev/block/dm-0  5.2G  3.9G  1.3G  76% /data" : c.startsWith("pm list") ? "package:com.nuvio.tv\npackage:com.nuvio.ckplayer\npackage:com.netflix.ninja\npackage:org.videolan.vlc\npackage:com.esaba.downloader\n" : "ok\n"),
     scan: id => later(id, true, [{ip:"192.168.1.50",adb:true,name:"Living Room Fire TV",maker:"Amazon",model:"AFTKA"},{ip:"192.168.1.61",adb:false,name:"Bedroom Fire TV",maker:"Amazon",model:"AFTSS"},{ip:"192.168.1.77",adb:true,name:"",maker:"",model:""}], 1200), probe: id => later(id, false, false),
     fetch: (id, url) => later(id, true, url.endsWith("json") || url.includes("apps.json") ? '{"apps":[{"name":"Nebula","description":"Media player","apkUrl":"https://x/Nebula.apk"}]}' :
       '<a class="card" href="https://x/KK-TV.apk"><div class="icon">📺</div><div class="name">Kable Killers TV</div><div class="desc">For Fire TV, onn and Android TV. Version 1.1.13</div></a><a class="card" href="https://x/KK-Mobile.apk"><div class="icon">📱</div><div class="name">Kable Killers Mobile</div><div class="desc">Phone app</div></a>'),

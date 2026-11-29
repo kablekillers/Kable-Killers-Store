@@ -533,6 +533,30 @@ public class MainActivity extends Activity {
             runInstall(cb, lastApk, lastName);
         }
 
+        /** Copies a file bundled in this app (e.g. the Kable Killers wallpaper) onto the TV. */
+        @JavascriptInterface
+        public void pushAsset(String cb, String asset, String remotePath) {
+            adbExec.execute(() -> {
+                try {
+                    File f = new File(getCacheDir(), "asset_" + asset.replaceAll("[^A-Za-z0-9._-]", "_"));
+                    try (InputStream is = getAssets().open(asset); OutputStream os = new FileOutputStream(f)) {
+                        byte[] buf = new byte[64 * 1024];
+                        int n;
+                        while ((n = is.read(buf)) != -1) os.write(buf, 0, n);
+                    }
+                    withConn(c -> {
+                        AdbSync.push(c, f, remotePath, null);
+                        // Let galleries / file pickers on the TV see it.
+                        c.shell("am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d 'file://" + remotePath + "' >/dev/null 2>&1");
+                        return null;
+                    });
+                    done(cb, remotePath);
+                } catch (Exception e) {
+                    fail(cb, e);
+                }
+            });
+        }
+
         @JavascriptInterface
         public void pickAndInstall(String cb) {
             main.post(() -> pick(cb, REQ_PICK_APK));
