@@ -956,8 +956,10 @@ function projCard(kind) {
     <div class="small" style="margin-top:2px">Projectivy Launcher with the Kable Killers wallpaper and Kable Killers TV's rows.</div>
     ${step(1, h.proj, "Install Projectivy Launcher", h.proj ? "Installed." :
       `It's free on the Play Store. <button class="btn sm primary" style="margin-top:6px" onclick="projAction('store')">Open it in Play Store on the TV</button><br>Then press <b>Install</b> on the TV and come back here.`)}
-    ${step(2, h.wall, "Kable Killers wallpaper", (h.wall ? "The wallpaper is on the TV. " : `<button class="btn sm primary" style="margin:6px 0" onclick="projAction('wall')">Send wallpaper to TV</button><br>`) +
-      "On the TV, open Projectivy's <b>Settings</b> → <b>Wallpaper</b> and pick <b>Kable-Killers-Background</b> from <b>Pictures</b>.")}
+    ${step(2, false, "Kable Killers wallpaper", !h.proj ? "Do step 1 first." :
+      "First, on the TV: Projectivy <b>Settings → Appearance → Wallpaper → Launcher Wallpaper → User Defined</b>. Then tap:" +
+      `<br><button class="btn sm primary" style="margin:6px 0" onclick="projAction('setwall')">Set Kable Killers wallpaper</button><br>` +
+      "If the TV asks, choose <b>Projectivy</b> / <b>Set as user wallpaper</b>.")}
     ${step(3, h.proj && h.active, "Make it the home screen", !h.proj ? "Do step 1 first." : h.active
       ? `Projectivy is the home screen. <button class="btn sm" style="margin-top:6px" onclick="projAction('undo')">↩ Back to Google TV home</button>`
       : `<button class="btn sm primary" style="margin-top:6px" onclick="projAction('use')">Use Projectivy as home screen</button>`)}
@@ -970,6 +972,29 @@ async function projAction(act) {
     if (act === "store") {
       await call("shell", `am start -a android.intent.action.VIEW -d 'market://details?id=${PROJ_PKG}' 2>&1`);
       toast("Play Store opened on the TV. Press Install there.", 4000); return;
+    }
+    if (act === "setwall") {
+      showBusy("Sending wallpaper to the TV…", -1);
+      await call("shell", "mkdir -p /sdcard/Pictures");
+      await call("pushAsset", "kk_background.jpg", WALL_PATH);
+      showBusy("Opening it in Projectivy…", -1);
+      const name = WALL_PATH.split("/").pop();
+      const findId = `content query --uri content://media/external/images/media --projection _id --where "_display_name='${name}'" 2>/dev/null | grep -o '_id=[0-9]*' | head -1 | cut -d= -f2`;
+      const script = `id=$(${findId}); ` +
+        `if [ -z "$id" ]; then content call --uri content://media --method scan_volume --arg external_primary >/dev/null 2>&1; sleep 3; id=$(${findId}); fi; ` +
+        `if [ -n "$id" ]; then U=content://media/external/images/media/$id; else U=file://${WALL_PATH}; fi; ` +
+        `for a in android.intent.action.ATTACH_DATA android.intent.action.VIEW android.intent.action.SEND; do ` +
+        `if cmd package query-activities --brief -a $a -t image/jpeg 2>/dev/null | grep -q ${PROJ_PKG}; then ` +
+        `if [ $a = android.intent.action.SEND ]; then am start -a $a -t image/jpeg --eu android.intent.extra.STREAM $U --grant-read-uri-permission -p ${PROJ_PKG} 2>&1; ` +
+        `else am start -a $a -t image/jpeg -d $U --grant-read-uri-permission -p ${PROJ_PKG} 2>&1; fi; echo "USED $a"; exit 0; fi; done; echo NOHANDLER`;
+      const out = await call("shell", script);
+      hideBusy();
+      if (/USED/.test(out) && !/Error|unable to resolve/i.test(out)) toast("Look at the TV and confirm the wallpaper there.", 5000);
+      else errorBox("Couldn't hand the picture to Projectivy",
+        "The Kable Killers picture is on the TV in Pictures, but Projectivy didn't accept it directly.\n\n" +
+        "Do it on the TV instead: install a file manager (for example X-plore from the Play Store), open Pictures → Kable-Killers-Background.jpg, and choose Projectivy / \"Set as user wallpaper\".\n\n" +
+        "Make sure Projectivy's Launcher Wallpaper is set to User Defined first.");
+      return;
     }
     if (act === "wall") {
       showBusy("Sending wallpaper to the TV…", -1);
