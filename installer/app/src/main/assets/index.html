@@ -675,7 +675,8 @@ function appAct(act, pkg) {
     enable: ["pm enable " + P, name + " enabled"],
     uninstall: [(apps.mode === "user" ? "pm uninstall " : "pm uninstall -k --user 0 ") + P, name + " uninstalled"]
   };
-  const [cmd, msg] = cmds[act];
+  let [cmd, msg] = cmds[act];
+  if ((act === "uninstall" || act === "disable") && HOME_APPS.includes(pkg)) cmd = RESTORE_GTV() + "; " + cmd + " 2>&1; input keyevent 3";
   const exec = async () => {
     closeModal();
     showBusy(msg.replace(/ (stopped|cleared|disabled|enabled|uninstalled)$/, "") + "…", -1);
@@ -944,6 +945,10 @@ async function tweakAction(i) {
 
 /* ---------- Projectivy Launcher home screen (onn / Google TV) ---------- */
 const PROJ_PKG = "com.spocky.projengmenu";
+const HOME_APPS = ["com.spocky.projengmenu", "com.kablekillers.home"];
+// Re-enables the Google TV launcher and makes it the default home screen.
+const RESTORE_GTV = () => ["com.google.android.apps.tv.launcherx", "com.google.android.tungsten.setupwraith"].map(p => `pm enable ${p} >/dev/null 2>&1`).join("; ") +
+  `; c=$(cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME com.google.android.apps.tv.launcherx 2>/dev/null | tail -1); case "$c" in */*) cmd package set-home-activity "$c" >/dev/null 2>&1;; esac`;
 const WALL_PATH = "/sdcard/Pictures/Kable-Killers-Background.jpg";
 function projCard(kind) {
   if (kind === "fire") return "";
@@ -961,7 +966,9 @@ function projCard(kind) {
       "First, on the TV: Projectivy <b>Settings → Appearance → Wallpaper → Launcher Wallpaper → User Defined</b>. Then tap:" +
       `<br><button class="btn sm primary" style="margin:6px 0" onclick="projAction('setwall')">Set Kable Killers wallpaper</button><br>` +
       "If the TV asks, choose <b>Projectivy</b> / <b>Set as user wallpaper</b>.")}
-    ${step(3, h.proj && h.active, "Make it the home screen", !h.proj ? "Do step 1 first." : h.active
+    ${step(3, h.proj && h.active, "Make it the home screen", h.active && !h.proj
+      ? `⚠ The Google TV home screen is off and Projectivy isn't installed, so Home may show a black screen. <button class="btn sm primary" style="margin-top:6px" onclick="projAction('revert')">Fix: turn Google TV home back on</button>`
+      : !h.proj ? "Do step 1 first." : h.active
       ? `Projectivy is the home screen. <button class="btn sm" style="margin-top:6px" onclick="projAction('undo')">↩ Back to Google TV home</button>`
       : `<button class="btn sm primary" style="margin-top:6px" onclick="projAction('use')">Use Projectivy as home screen</button>`)}
     ${step(4, false, "Continue Watching row", "Kable Killers TV publishes a Continue Watching row. In Projectivy, edit the home screen and turn on Kable Killers TV's Continue Watching.")}
@@ -1026,7 +1033,7 @@ async function projAction(act) {
       } else toast("✅ Google TV launcher is back", 3500);
     } else if (act === "removeProj") {
       showBusy("Removing Projectivy…", -1);
-      await call("shell", `pm uninstall ${PROJ_PKG} 2>&1; input keyevent 3`);
+      await call("shell", RESTORE_GTV() + `; pm uninstall ${PROJ_PKG} 2>&1; input keyevent 3`);
       hideBusy(); toast("Projectivy removed");
     } else if (act === "undo") {
       showBusy("Restoring Google TV home…", -1);
@@ -1034,7 +1041,7 @@ async function projAction(act) {
       hideBusy(); toast("Google TV home screen is back");
     } else if (act === "removeKkh") {
       showBusy("Removing Kable Killers Home…", -1);
-      await call("shell", `pm uninstall ${KKH_PKG} 2>&1`);
+      await call("shell", RESTORE_GTV() + `; pm uninstall ${KKH_PKG} 2>&1; input keyevent 3`);
       hideBusy(); toast("Removed");
     }
   } catch (e) { hideBusy(); lostConnection(e); errorBox("Didn't work", e.message); }
