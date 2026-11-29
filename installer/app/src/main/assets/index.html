@@ -961,7 +961,7 @@ function projCard(kind) {
     ${step(3, h.proj && h.active, "Make it the home screen", !h.proj ? "Do step 1 first." : h.active
       ? `Projectivy is the home screen. <button class="btn sm" style="margin-top:6px" onclick="projAction('undo')">↩ Back to Google TV home</button>`
       : `<button class="btn sm primary" style="margin-top:6px" onclick="projAction('use')">Use Projectivy as home screen</button>`)}
-    ${step(4, false, "Kable Killers TV rows", "Continue Watching shows up from Kable Killers TV. In Projectivy, edit the home screen to add Kable Killers TV's rows. (Top 25 Movies and Top 25 TV Shows come with a TV app update.)")}
+    ${step(4, false, "Continue Watching row", "Kable Killers TV publishes a Continue Watching row. In Projectivy, edit the home screen and turn on Kable Killers TV's Continue Watching.")}
     ${h.installed ? `<div class="small" style="margin-top:12px">The earlier Kable Killers Home app is on this TV. <button class="btn sm" onclick="projAction('removeKkh')">Remove it</button></div>` : ""}
   </div>`;
 }
