@@ -755,6 +755,13 @@ public class MainActivity extends Activity {
             runInstall(cb, lastApk, lastName);
         }
 
+        /** Installs this same app on the TV (it hosts the remote-button remapping there). */
+        @JavascriptInterface
+        public void installSelfOnTv(String cb) {
+            File apk = new File(getApplicationInfo().sourceDir);
+            runInstall(cb, apk, "KK remote helper");
+        }
+
         /** Starts recording the TV screen, with the phone's mic if withMic (asks permission first). */
         @JavascriptInterface
         public void startRecord(String cb, boolean withMic, String quality) {
