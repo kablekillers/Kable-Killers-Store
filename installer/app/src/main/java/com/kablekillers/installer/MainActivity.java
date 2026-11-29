@@ -67,6 +67,7 @@ public class MainActivity extends Activity {
     private static volatile boolean recording;
     private static Uri lastVideo;
     private String pendingRecCb;
+    private static String recQuality = "smooth";
 
     // Kept across screen rotations / activity restarts.
     private static AdbConnection conn;
@@ -218,10 +219,14 @@ public class MainActivity extends Activity {
                 recEvent("recording", "voice", mic != null);
 
                 String piece = REC_DIR + "/kk_rec_$i.mp4";
+                // smooth: 720p (sticks keep up, menus stay crisp at a high data rate); sharp: 1080p for small text
+                boolean sharp = "sharp".equals(recQuality);
+                String size = sharp ? "1920x1080" : "1280x720";
+                String rate = sharp ? "20000000" : "12000000";
                 String loop = "i=0; while [ ! -f " + REC_STOP + " ] && [ $i -lt " + REC_MAX_PIECES + " ]; do "
                         + "echo \"SEG $i $(cut -d' ' -f1 /proc/uptime)\"; "
-                        + "screenrecord --size 1920x1080 --bit-rate 5000000 --time-limit 180 " + piece + " 2>&1; "
-                        + "[ -s " + piece + " ] || screenrecord --bit-rate 5000000 --time-limit 180 " + piece + " 2>&1; "
+                        + "screenrecord --size " + size + " --bit-rate " + rate + " --time-limit 180 " + piece + " 2>&1; "
+                        + "[ -s " + piece + " ] || screenrecord --bit-rate " + rate + " --time-limit 180 " + piece + " 2>&1; "
                         + "[ -s " + piece + " ] || break; "
                         + "i=$((i+1)); done; echo \"END $(cut -d' ' -f1 /proc/uptime)\"";
                 try (com.kablekillers.installer.adb.AdbStream st = c.open("shell:" + loop);
@@ -699,7 +704,8 @@ public class MainActivity extends Activity {
 
         /** Starts recording the TV screen, with the phone's mic if withMic (asks permission first). */
         @JavascriptInterface
-        public void startRecord(String cb, boolean withMic) {
+        public void startRecord(String cb, boolean withMic, String quality) {
+            recQuality = quality == null ? "smooth" : quality;
             main.post(() -> {
                 if (recording) {
                     fail(cb, "Already recording.");

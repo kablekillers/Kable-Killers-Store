@@ -1225,6 +1225,12 @@ function recordSheet() {
   openModal(`<h3>🎬 Screen record</h3>
     <p class="small">Records the TV screen for how-to videos. The video is saved on this phone in <b>Movies → KK Installer</b>.</p>
     <label class="check"><input type="checkbox" id="recMic" checked> 🎙 Record my voice (phone microphone)</label>
+    <label>Quality</label>
+    <div class="seg" id="recQ">
+      <button class="on" data-q="smooth" onclick="pickRecQ(this)">Smooth &amp; clear (720p)</button>
+      <button data-q="sharp" onclick="pickRecQ(this)">Sharpest (1080p)</button>
+    </div>
+    <div class="small" style="margin-top:6px">Smooth is best for most how-tos. Sharpest makes small text crisper but can stutter on slower sticks.</div>
     <ul class="small" style="padding-left:18px;margin:8px 0">
       <li>Up to <b>60 minutes</b>. Pieces are copied to your phone as you go, so the TV doesn't fill up.</li>
       <li>Keep KK Installer open while recording. Use its <b>Remote</b> tab or the TV remote to show the steps.</li>
@@ -1232,13 +1238,20 @@ function recordSheet() {
     </ul>
     <div class="grid2" style="margin-top:12px"><button class="btn" onclick="closeModal()">Cancel</button>
     <button class="btn primary" onclick="startRecording()">● Start recording</button></div>`);
+  let saved = "smooth"; try { saved = localStorage.getItem("kk.recQ") || "smooth"; } catch (e) {}
+  const b = document.querySelector(`#recQ button[data-q="${saved}"]`); if (b) pickRecQ(b);
+}
+function pickRecQ(btn) {
+  document.querySelectorAll("#recQ button").forEach(b => b.classList.toggle("on", b === btn));
+  try { localStorage.setItem("kk.recQ", btn.dataset.q); } catch (e) {}
 }
 async function startRecording() {
   const mic = $("recMic") && $("recMic").checked;
+  const q = (document.querySelector("#recQ button.on") || {}).dataset?.q || "smooth";
   closeModal();
   showBusy("Starting recording…", -1);
   try {
-    const voice = await call("startRecord", !!mic);
+    const voice = await call("startRecord", !!mic, q);
     hideBusy();
     if (mic && !voice) toast("Recording without voice", 3000);
     go("remote");
