@@ -681,7 +681,8 @@ function appAct(act, pkg) {
     try {
       const out = (await call("shell", cmd + " 2>&1")).trim();
       hideBusy();
-      if (/Failure|Error|Exception|not allowed|Unknown/i.test(out)) errorBox("Didn't work", out);
+      if (/protected package/i.test(out)) errorBox("Amazon/Google doesn't allow this", "This app is protected by the TV's software, so it can't be changed over ADB. Nothing was changed.");
+      else if (/Failure|Error|Exception|not allowed|Unknown/i.test(out)) errorBox("Didn't work", cleanErr(out));
       else { toast(msg); if (["uninstall", "disable", "enable"].includes(act)) loadApps(); }
     } catch (e) { hideBusy(); lostConnection(e); errorBox("Didn't work", e.message); }
   };
@@ -856,9 +857,10 @@ const TWEAKS = [
     current: out => out.trim() === "1" ? "1" : "0",
     options: [["Off", "1", "settings put secure limit_ad_tracking 1"], ["On", "0", "settings put secure limit_ad_tracking 0"]] },
   { id: "ota", on: "fire", title: "Automatic Fire OS updates", desc: "Blocking stops surprise system updates that can change menus or break sideloading. Allow puts updates back. Some newer Fire OS versions won't let this be blocked.",
-    read: "pm list packages -d | grep -c 'software.ota\\|forcedotaupdater'",
+    read: "pm list packages -d | grep -c 'com.amazon.device.software.ota$'",
     current: out => parseInt(out, 10) > 0 ? "off" : "on",
-    options: [["Block", "off", FIRE_OTA.map(p => `pm disable-user --user 0 ${p}`).join("; ")],
+    // Only touch the helpers if the main updater could be switched off, so nothing is left half-blocked.
+    options: [["Block", "off", `out=$(pm disable-user --user 0 ${FIRE_OTA[0]} 2>&1); echo "$out"; case "$out" in *disabled*) ${FIRE_OTA.slice(1).map(p => `pm disable-user --user 0 ${p} 2>&1`).join("; ")};; esac`],
               ["Allow", "on", FIRE_OTA.map(p => `pm enable ${p}`).join("; ")]] },
   { id: "unknown", on: "fire", title: "Apps from unknown sources (older Fire OS)", desc: "Needed on older Fire Sticks so the stick itself can install apps (for example, the Kable Killers in-app updater). Newer Fire OS asks per app instead.",
     read: "settings get secure install_non_market_apps",
@@ -891,13 +893,16 @@ async function loadTweaks() {
       if (t) tweaks.state[id] = t.current ? t.current(val) : (val === "null" || val === "" ? t.options[t.options.length - 1][1] : String(parseFloat(val)));
     });
     tweaks.loadedFor = conn.target;
+    if (kind === "fire" && tweaks.state.ota === "on") call("shell", `pm list packages -d | grep -q forcedotaupdater && pm enable ${FIRE_OTA[2]}`).catch(() => {});
     renderTweaks();
   } catch (e) { lostConnection(e); $("tweakList").innerHTML = `<div class="card empty">${esc(e.message)}</div>`; }
 }
 function renderTweaks() {
   const kind = conn && conn.kind || "tv";
   const list = TWEAKS.filter(tweakApplies);
-  $("tweakList").innerHTML = homeCard(kind) + list.map(t => `<div class="card">
+  $("tweakList").innerHTML = homeCard(kind) + list.map(t => isLocked(t.id) && tweaks.state[t.id] !== "off" ? `<div class="card">
+      <div class="title" style="white-space:normal">${esc(t.title)}</div>
+      <div class="small" style="margin:2px 0 0">🔒 Not possible on this Fire TV: Amazon locks this on its newer software.</div></div>` : `<div class="card">
       <div class="title" style="white-space:normal">${esc(t.title)}</div>
       <div class="small" style="margin:2px 0 10px">${esc(t.desc)}</div>
       <div class="seg">${t.options.map(([label, val], i) => `<button class="${String(tweaks.state[t.id]) === String(val) ? "on" : ""}" onclick="applyTweak('${t.id}',${i})">${esc(label)}</button>`).join("")}</div>
@@ -905,13 +910,26 @@ function renderTweaks() {
     `<div class="grid2">${ACTIONS.filter(a => a.on === "both" || a.on === kind).map((a, i) => `<button class="btn" onclick="tweakAction(${ACTIONS.indexOf(a)})">${esc(a.label)}</button>`).join("")}</div>
      <div class="small" style="margin:10px 4px 0">To remove preinstalled apps you don't use, go to <b>Apps → System</b> and use <b>Disable</b> (you can turn them back on under <b>Disabled</b>).</div>`;
 }
+/* Turns a Java stack trace from the TV into one readable line per problem. */
+function cleanErr(out) {
+  const lines = out.split("\n").map(l => l.trim()).filter(l => l && !/^at |^\.\.\. \d+ more|^Exception occurred while executing/.test(l));
+  return [...new Set(lines.map(l => l.replace(/^[\w.$]+(Exception|Error):\s*/, "")))].join("\n") || out;
+}
+const lockKey = id => "kk.locked." + id + "." + (conn ? conn.target : "");
+function isLocked(id) { try { return localStorage.getItem(lockKey(id)) === "1"; } catch (e) { return false; } }
 async function applyTweak(id, i) {
   const t = TWEAKS.find(x => x.id === id), [label, val, cmd] = t.options[i];
   showBusy(t.title + ": " + label + "…", -1);
   try {
     const out = (await call("shell", "(" + cmd + ") 2>&1")).trim();
     hideBusy();
-    if (/Error|Exception|denied|not allowed|Unknown/i.test(out)) { errorBox("This TV didn't allow that", out); }
+    if (/protected package/i.test(out)) {
+      try { localStorage.setItem(lockKey(id), "1"); } catch (e) {}
+      if (id === "ota") await call("shell", FIRE_OTA.map(p => `pm enable ${p} 2>/dev/null`).join("; ")).catch(() => {});
+      errorBox("Amazon doesn't allow this on this Fire TV",
+        "This Fire TV's software locks the system update service, so updates can't be blocked over ADB. Nothing was changed.\n\nTip: Fire TV only installs updates when it restarts or sits idle overnight. Leaving it plugged in and connected doesn't make updates happen sooner.");
+    }
+    else if (/Error|Exception|denied|not allowed|Unknown/i.test(out)) { errorBox("This TV didn't allow that", cleanErr(out)); }
     else { toast("✓ " + t.title + ": " + label); }
     loadTweaks();
   } catch (e) { hideBusy(); lostConnection(e); errorBox("Didn't work", e.message); }
