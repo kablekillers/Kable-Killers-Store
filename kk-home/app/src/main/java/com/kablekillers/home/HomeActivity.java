@@ -15,6 +15,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
 import android.util.Base64;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
@@ -78,6 +79,10 @@ public class HomeActivity extends Activity {
         s.setAllowFileAccess(false);
         s.setMediaPlaybackRequiresUserGesture(true);
         s.setTextZoom(100);
+        // Lay the page out on a 1920-wide canvas and scale it to fit the TV, whatever its density.
+        s.setUseWideViewPort(true);
+        s.setLoadWithOverviewMode(true);
+        s.setSupportZoom(false);
         web.addJavascriptInterface(new Bridge(), "Home");
         web.setWebViewClient(new WebViewClient() {
             @Override
@@ -117,6 +122,26 @@ public class HomeActivity extends Activity {
         if (launchedAsHome(intent)) isHome = true;
         // Home pressed while already on the home screen: jump back to the start.
         js("window.goTop && window.goTop()");
+    }
+
+    /** Sends remote-control presses straight to the page so navigation never depends on WebView focus. */
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent e) {
+        String k = null;
+        switch (e.getKeyCode()) {
+            case KeyEvent.KEYCODE_DPAD_UP: k = "up"; break;
+            case KeyEvent.KEYCODE_DPAD_DOWN: k = "down"; break;
+            case KeyEvent.KEYCODE_DPAD_LEFT: k = "left"; break;
+            case KeyEvent.KEYCODE_DPAD_RIGHT: k = "right"; break;
+            case KeyEvent.KEYCODE_DPAD_CENTER:
+            case KeyEvent.KEYCODE_ENTER:
+            case KeyEvent.KEYCODE_NUMPAD_ENTER:
+            case KeyEvent.KEYCODE_BUTTON_A: k = "ok"; break;
+            default: break;
+        }
+        if (k == null) return super.dispatchKeyEvent(e);
+        if (e.getAction() == KeyEvent.ACTION_DOWN) js("window.kkKey && window.kkKey('" + k + "')");
+        return true;
     }
 
     @Override

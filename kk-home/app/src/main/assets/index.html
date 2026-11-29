@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=1920, user-scalable=no">
 <title>Kable Killers Home</title>
 <style>
 :root{ --blue:#1e9bff; --glow:rgba(30,155,255,.55); --text:#f2f6fc; --dim:#9aa6b8; --orange:#ff8a1f; }
@@ -109,13 +109,17 @@ const Home = window.Home || mockHome();
 
 /* ---------- scale the 1920x1080 stage to the screen ---------- */
 function fit() {
-  const s = Math.min(innerWidth / 1920, innerHeight / 1080);
+  const w = document.documentElement.clientWidth || innerWidth, h = document.documentElement.clientHeight || innerHeight;
+  if (!w || !h) return;
+  const s = Math.min(w / 1920, h / 1080);
   const st = $("stage");
   st.style.transform = `scale(${s})`;
-  st.style.left = (innerWidth - 1920 * s) / 2 + "px";
-  st.style.top = (innerHeight - 1080 * s) / 2 + "px";
+  st.style.left = (w - 1920 * s) / 2 + "px";
+  st.style.top = (h - 1080 * s) / 2 + "px";
 }
-addEventListener("resize", fit); fit();
+addEventListener("resize", fit); addEventListener("load", fit); fit();
+// TVs sometimes report the screen size late: keep checking for the first few seconds.
+[100, 400, 1000, 2500, 5000].forEach(t => setTimeout(fit, t));
 
 /* ---------- clock ---------- */
 function tick() {
@@ -174,6 +178,12 @@ function move(dr, dc) {
     r += dr;
   }
 }
+// Remote presses arrive from the app (kkKey); the keyboard handler below is for previews.
+window.kkKey = k => {
+  if (k === "up") move(-1, 0); else if (k === "down") move(1, 0);
+  else if (k === "left") move(0, -1); else if (k === "right") move(0, 1);
+  else if (k === "ok") activate();
+};
 document.addEventListener("keydown", e => {
   const k = e.key, kc = e.keyCode;
   if (k === "ArrowUp" || kc === 19) { move(-1, 0); e.preventDefault(); }
