@@ -21,10 +21,15 @@ public class RemapReceiver extends BroadcastReceiver {
         if ("cancel".equals(intent.getStringExtra("cmd"))) ed.putBoolean("learn", false);
         String map = intent.getStringExtra("map");
         if (map != null) {
-            for (String k : p.getAll().keySet()) if (k.startsWith("k")) ed.remove(k);
+            for (String k : p.getAll().keySet()) if (k.startsWith("k") || k.startsWith("r")) ed.remove(k);
             for (String pair : map.split(";")) {
                 int c = pair.indexOf(':');
                 if (c <= 0) continue;
+                if (pair.startsWith("@")) { // "@com.netflix.ninja:com.kablekillers.tv" = app-button redirect
+                    String from = pair.substring(1, c).trim(), to = pair.substring(c + 1).trim();
+                    if (!from.isEmpty() && !to.isEmpty()) ed.putString("r" + from, to);
+                    continue;
+                }
                 try {
                     int code = Integer.parseInt(pair.substring(0, c).trim());
                     String pkg = pair.substring(c + 1).trim();

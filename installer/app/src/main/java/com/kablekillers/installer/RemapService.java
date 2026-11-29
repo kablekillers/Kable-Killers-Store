@@ -17,8 +17,49 @@ public class RemapService extends AccessibilityService {
     static final String PREFS = "kk_remap";
     static final String TAG = "KKRemote";
 
+    // Home screens / system UI that should never count as "the app the button opened".
+    private static final String[] NOT_APPS = {
+            "com.amazon.tv.launcher", "com.amazon.firehomestarter", "com.google.android.apps.tv.launcherx",
+            "com.google.android.tungsten.setupwraith", "com.android.systemui", "com.android.tv.settings",
+            "com.amazon.tv.settings.v2", "com.kablekillers.installer", "android"};
+
+    private long lastSelectAt;   // last OK/Enter press: an app opened right after this was opened on purpose
+    private long lastRedirectAt;
+
+    /**
+     * Fire TV handles its app buttons (Netflix, Prime Video...) inside the system, so the press
+     * itself never reaches us. Instead we notice the app opening without an OK press just before
+     * it (so it came from its remote button) and open the chosen app instead.
+     */
     @Override
     public void onAccessibilityEvent(AccessibilityEvent event) {
+        if (event == null || event.getEventType() != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return;
+        CharSequence cs = event.getPackageName();
+        if (cs == null) return;
+        String pkg = cs.toString();
+        for (String n : NOT_APPS) if (n.equals(pkg)) return;
+        long now = System.currentTimeMillis();
+        SharedPreferences p = getSharedPreferences(PREFS, MODE_PRIVATE);
+
+        if (p.getBoolean("learn", false) && now - lastSelectAt > 2500) {
+            p.edit().putBoolean("learn", false).apply();
+            Log.i(TAG, "LEARNEDAPP " + pkg);
+            launchHome();
+            return;
+        }
+        String target = p.getString("r" + pkg, null);
+        if (target == null || target.equals(pkg)) return;
+        if (now - lastSelectAt < 2500 || now - lastRedirectAt < 3000) return; // opened on purpose / just redirected
+        lastRedirectAt = now;
+        launch(target);
+    }
+
+    private void launchHome() {
+        try {
+            startActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        } catch (Exception ignored) {
+        }
     }
 
     @Override
@@ -28,6 +69,10 @@ public class RemapService extends AccessibilityService {
     @Override
     protected boolean onKeyEvent(KeyEvent e) {
         int code = e.getKeyCode();
+        if (code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER
+                || code == KeyEvent.KEYCODE_NUMPAD_ENTER || code == KeyEvent.KEYCODE_BUTTON_A) {
+            lastSelectAt = System.currentTimeMillis();
+        }
         if (code == KeyEvent.KEYCODE_POWER) return false;
         SharedPreferences p = getSharedPreferences(PREFS, MODE_PRIVATE);
 

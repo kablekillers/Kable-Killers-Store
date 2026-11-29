@@ -1024,7 +1024,7 @@ const RESERVED_KEYS = [3, 4, 19, 20, 21, 22, 23, 24, 25, 26, 66, 67, 82, 164];
 const remapKey = () => "kk.remap." + (conn ? conn.target : "");
 function getMaps() { try { return JSON.parse(localStorage.getItem(remapKey()) || "[]"); } catch (e) { return []; } }
 function setMaps(m) { try { localStorage.setItem(remapKey(), JSON.stringify(m)); } catch (e) {} }
-const pushMapCmd = () => `am broadcast -f 32 -n ${REMAP_RCV} --es map ${q(getMaps().map(m => m.code + ":" + m.pkg).join(";"))} >/dev/null 2>&1`;
+const pushMapCmd = () => `am broadcast -f 32 -n ${REMAP_RCV} --es map ${q(getMaps().map(m => (m.from ? "@" + m.from : m.code) + ":" + m.pkg).join(";"))} >/dev/null 2>&1`;
 const ENABLE_REMAP = `cur=$(settings get secure enabled_accessibility_services); case "$cur" in *${REMAP_SVC}*) ;; null|"") settings put secure enabled_accessibility_services ${REMAP_SVC};; *) settings put secure enabled_accessibility_services "$cur:${REMAP_SVC}";; esac; settings put secure accessibility_enabled 1`;
 const DISABLE_REMAP = `cur=$(settings get secure enabled_accessibility_services); new=$(echo "$cur" | sed -e "s#${REMAP_SVC}##g" -e 's/::*/:/g' -e 's/^://' -e 's/:$//'); if [ -z "$new" ] || [ "$new" = null ]; then settings delete secure enabled_accessibility_services; else settings put secure enabled_accessibility_services "$new"; fi`;
 function remapCard() {
@@ -1035,7 +1035,7 @@ function remapCard() {
       <button class="btn primary block" onclick="setupRemote()">🎮 Set up remote buttons</button>`;
   else if (!r.on) body = `<div class="small" style="margin:6px 0 10px">The helper is on the TV but switched off.</div>
       <button class="btn primary block" onclick="setupRemote(true)">Switch on</button>`;
-  else body = (maps.length ? maps.map((m, i) => `<div class="row" style="margin-top:8px"><div class="grow small" style="color:var(--text)">🔘 <b>${esc(m.label)}</b> → ${esc(friendly(m.pkg))}</div>
+  else body = (maps.length ? maps.map((m, i) => `<div class="row" style="margin-top:8px"><div class="grow small" style="color:var(--text)">🔘 <b>${esc(m.label)}</b> → ${esc(friendly(m.pkg))}${m.from ? `<br><span class="small">opens instead of ${esc(friendly(m.from))} when its button is pressed</span>` : ""}</div>
         <button class="btn sm" onclick="removeMap(${i})">✖</button></div>`).join("") : `<div class="small" style="margin-top:6px">No buttons changed yet.</div>`) +
       `<button class="btn primary block" style="margin-top:10px" onclick="learnButton()">➕ Change a button</button>
        <div class="grid2" style="margin-top:8px"><button class="btn" onclick="setupRemote(false, true)">⬆ Update helper</button>
@@ -1074,25 +1074,27 @@ async function learnButton() {
     for (let t = 0; t < 30 && learning; t++) {
       await new Promise(r => setTimeout(r, 1000));
       const out = await call("shell", "logcat -d -s KKRemote:I 2>/dev/null | grep LEARNED | tail -1");
-      const m = out.match(/LEARNED (\d+) (\S+)/);
+      const m = out.match(/LEARNED (\d+) (\S+)/), a = out.match(/LEARNEDAPP (\S+)/);
       if (m) { learning = false; pickTarget(parseInt(m[1], 10), m[2]); return; }
+      if (a) { learning = false; pickTarget(-1, "", a[1]); return; }
     }
-    if (learning) { cancelLearn(); errorBox("No button press seen", "Make sure you pressed the button on that TV's remote. If it was the Netflix or YouTube button and nothing was seen, that button is handled by the TV itself and can't be changed."); }
+    if (learning) { cancelLearn(); errorBox("No button press seen", "Make sure you pressed the button on that TV's remote while KK Installer was waiting. If it's an app button (Netflix, Prime Video…), the app it opens needs to be installed on the TV."); }
   } catch (e) { learning = false; closeModal(); lostConnection(e); errorBox("Didn't work", e.message); }
 }
 function cancelLearn() { learning = false; closeModal(); call("shell", `am broadcast -f 32 -n ${REMAP_RCV} --es cmd cancel >/dev/null 2>&1`).catch(() => {}); }
 let pendingMap = null, remapApps = [];
-async function pickTarget(code, keyName) {
-  if (RESERVED_KEYS.includes(code)) { closeModal(); errorBox("Pick a different button", "That button is needed for normal use (arrows, OK, Back, Home, volume or power), so it can't be changed. Try the Netflix, YouTube or another app button."); return; }
-  pendingMap = { code, keyName };
+async function pickTarget(code, keyName, fromPkg) {
+  if (!fromPkg && RESERVED_KEYS.includes(code)) { closeModal(); errorBox("Pick a different button", "That button is needed for normal use (arrows, OK, Back, Home, volume or power), so it can't be changed. Try the Netflix, YouTube or another app button."); return; }
+  pendingMap = { code, keyName, fromPkg };
   openModal(`<h3>Got it</h3><p class="small">Loading the TV's apps…</p>`);
   try {
     const out = await call("shell", "pm list packages -3");
-    remapApps = out.split("\n").map(l => l.trim()).filter(l => l.startsWith("package:")).map(l => l.slice(8)).filter(p => p !== SELF_PKG)
+    remapApps = out.split("\n").map(l => l.trim()).filter(l => l.startsWith("package:")).map(l => l.slice(8)).filter(p => p !== SELF_PKG && p !== fromPkg)
       .sort((a, b) => (b.startsWith("com.kablekillers.tv") - a.startsWith("com.kablekillers.tv")) || friendly(a).localeCompare(friendly(b)));
   } catch (e) { remapApps = []; }
-  const guess = /NETFLIX/i.test(keyName) ? "Netflix" : /YOUTUBE/i.test(keyName) ? "YouTube" : "";
+  const guess = fromPkg ? friendly(fromPkg).replace(/ \(.*\)$/, "") : /NETFLIX/i.test(keyName) ? "Netflix" : /YOUTUBE/i.test(keyName) ? "YouTube" : "";
   openModal(`<h3>What should this button open?</h3>
+    ${fromPkg ? `<p class="small">That button opens <b>${esc(friendly(fromPkg))}</b> and is handled by the TV itself, so KK Installer will switch to your choice as soon as it opens (${esc(friendly(fromPkg))} may flash for a moment). Opening ${esc(friendly(fromPkg))} from the home screen with OK still works normally.</p>` : ""}
     <label>Button name</label><input type="text" id="mapLabel" value="${esc(guess)}" placeholder="e.g. Netflix button">
     <div class="chips" style="margin-top:8px">${["Netflix", "YouTube", "Prime Video", "Disney+", "Apps"].map(n => `<span class="chip" onclick="$('mapLabel').value='${n}'">${n}</span>`).join("")}</div>
     <label>Open this app</label>
@@ -1108,9 +1110,11 @@ async function saveMap() {
   const sel = document.querySelector('input[name="mapApp"]:checked');
   if (!sel || !pendingMap) { toast("Pick an app"); return; }
   const pkg = remapApps[parseInt(sel.value, 10)];
-  const label = ($("mapLabel").value.trim() || pendingMap.keyName.replace(/^KEYCODE_/, "")) + " button";
-  const maps = getMaps().filter(m => m.code !== pendingMap.code);
-  maps.push({ code: pendingMap.code, label: label.replace(/ button button$/i, " button"), pkg });
+  const label = ($("mapLabel").value.trim() || (pendingMap.fromPkg ? friendly(pendingMap.fromPkg) : pendingMap.keyName.replace(/^KEYCODE_/, ""))) + " button";
+  const maps = getMaps().filter(m => pendingMap.fromPkg ? m.from !== pendingMap.fromPkg : m.code !== pendingMap.code);
+  const entry = { label: label.replace(/ button button$/i, " button"), pkg };
+  if (pendingMap.fromPkg) entry.from = pendingMap.fromPkg; else entry.code = pendingMap.code;
+  maps.push(entry);
   setMaps(maps);
   closeModal(); showBusy("Saving…", -1);
   try { await call("shell", pushMapCmd()); hideBusy(); toast(`✅ ${label} now opens ${friendly(pkg)}. Try it on the TV remote.`, 4500); }
