@@ -887,6 +887,16 @@ const TWEAKS = [
     read: "settings get global wifi_scan_always_enabled",
     current: out => out.trim() === "0" ? "0" : "1",
     options: [["Off", "0", "settings put global wifi_scan_always_enabled 0"], ["On", "1", "settings put global wifi_scan_always_enabled 1"]] },
+  { id: "dns", on: "both", minSdk: 28, title: "Private DNS", desc: "Skips your internet company's DNS. Some providers block streaming sites through DNS, which makes add-on links fail. Cloudflare = fast and private; AdGuard = also blocks ads (rarely, it can block a stream host — switch back if links stop working).",
+    read: "echo $(settings get global private_dns_mode) $(settings get global private_dns_specifier)",
+    current: out => /hostname .*cloudflare/.test(out) ? "cf" : /hostname .*adguard/.test(out) ? "ag" : "off",
+    options: [["Off", "off", "settings put global private_dns_mode opportunistic; settings delete global private_dns_specifier"],
+              ["Cloudflare", "cf", "settings put global private_dns_specifier one.one.one.one; settings put global private_dns_mode hostname"],
+              ["AdGuard", "ag", "settings put global private_dns_specifier dns.adguard-dns.com; settings put global private_dns_mode hostname"]] },
+  { id: "surround", on: "tv", title: "Surround sound", desc: "For soundbars and receivers: \"Always\" sends Dolby/DTS straight through so Kable Killers TV's audio passthrough works. Use Auto if sound cuts out.",
+    read: "settings get global encoded_surround_output",
+    current: out => ({ "1": "1", "2": "2" })[out.trim()] || "0",
+    options: [["Auto", "0", "settings put global encoded_surround_output 0"], ["Always", "2", "settings put global encoded_surround_output 2"], ["Never", "1", "settings put global encoded_surround_output 1"]] },
   { id: "unknown", on: "fire", title: "Apps from unknown sources (older Fire OS)", desc: "Needed on older Fire Sticks so the stick itself can install apps (for example, the Kable Killers in-app updater). Newer Fire OS asks per app instead.",
     read: "settings get secure install_non_market_apps",
     current: out => out.trim() === "1" ? "1" : "0",
@@ -909,11 +919,13 @@ async function loadTweaks() {
   $("tweakList").innerHTML = `<div class="card empty">Reading current settings…</div>`;
   try {
     const script = list.map(t => `echo "@@${t.id}"; ${t.read} 2>/dev/null`).join("; ") +
+      `; echo "@@kktv"; ${KKTV_READ}` +
       `; echo "@@kkhome"; pm list packages ${KKH_PKG} | grep -c ${KKH_PKG}; pm list packages -d | grep -c 'tv.launcherx'; pm list packages ${PROJ_PKG} | grep -c ${PROJ_PKG}; ls ${WALL_PATH} 2>/dev/null | grep -c jpg`;
     const out = await call("shell", script);
     tweaks.state = {};
     out.split("@@").slice(1).forEach(chunk => {
       const nl = chunk.indexOf("\n"), id = chunk.slice(0, nl < 0 ? chunk.length : nl).trim(), val = nl < 0 ? "" : chunk.slice(nl + 1).trim();
+      if (id === "kktv") { tweaks.kktv = parseKktv(val); return; }
       if (id === "kkhome") { const n = val.split("\n").map(x => parseInt(x, 10) || 0); tweaks.home = { installed: n[0] > 0, active: n[1] > 0, proj: n[2] > 0, wall: n[3] > 0 }; return; }
       const t = list.find(x => x.id === id);
       if (t) tweaks.state[id] = t.current ? t.current(val) : (val === "null" || val === "" ? t.options[t.options.length - 1][1] : String(parseFloat(val)));
@@ -926,7 +938,7 @@ async function loadTweaks() {
 function renderTweaks() {
   const kind = conn && conn.kind || "tv";
   const list = TWEAKS.filter(tweakApplies);
-  $("tweakList").innerHTML = projCard(kind) + list.map(t => isLocked(t.id) && tweaks.state[t.id] !== "off" ? `<div class="card">
+  $("tweakList").innerHTML = kktvCard() + projCard(kind) + list.map(t => isLocked(t.id) && tweaks.state[t.id] !== "off" ? `<div class="card">
       <div class="title" style="white-space:normal">${esc(t.title)}</div>
       <div class="small" style="margin:2px 0 0">🔒 Not possible on this Fire TV: Amazon locks this on its newer software.</div></div>` : `<div class="card">
       <div class="title" style="white-space:normal">${esc(t.title)}</div>
@@ -966,6 +978,38 @@ async function tweakAction(i) {
   showBusy(a.label.replace(/^\S+\s/, "") + "…", -1);
   try { const out = (await call("shell", a.cmd(conn.kind) + " 2>&1")).trim(); hideBusy(); toast(/No activities|Error/i.test(out) ? "Kable Killers TV isn't installed on this TV" : (out.split("\n").pop() || "Done"), 3000); }
   catch (e) { hideBusy(); lostConnection(e); errorBox("Didn't work", e.message); }
+}
+
+/* ---------- Kable Killers TV optimizer ---------- */
+const KKTV = "com.kablekillers.tv";
+const KKTV_READ = `pm list packages ${KKTV} | grep -c "${KKTV}$"; dumpsys deviceidle whitelist 2>/dev/null | grep -c ${KKTV}; appops get ${KKTV} REQUEST_INSTALL_PACKAGES 2>/dev/null | grep -c allow`;
+function parseKktv(val) { const n = val.split("\n").map(x => parseInt(x, 10) || 0); return { installed: n[0] > 0, awake: n[1] > 0, installs: n[2] > 0 }; }
+function kktvCard() {
+  const k = tweaks.kktv || {};
+  if (!k.installed) return `<div class="card"><div class="title">🚀 Kable Killers TV</div><div class="small" style="margin-top:2px">Not installed on this TV. Install it from the Install tab to optimize it here.</div></div>`;
+  const ok = k.awake && k.installs;
+  const line = (on, text) => `<div class="small" style="margin-top:4px">${on ? "✅" : "⬜"} ${text}</div>`;
+  return `<div class="card banner"><div class="title">🚀 Optimize Kable Killers TV</div>
+    ${line(k.installs, "Can install apps and its own updates (Install Apps, Nebula, update notice)")}
+    ${line(k.awake, "Not put to sleep in the background (My Teams alerts, message board)")}
+    <div class="small" style="margin-top:4px">${ok ? "✅" : "⬜"} Notifications allowed</div>
+    <button class="btn ${ok ? "" : "primary "}block" style="margin-top:10px" onclick="optimizeKktv()">${ok ? "Run again" : "Optimize now"}</button></div>`;
+}
+async function optimizeKktv() {
+  showBusy("Optimizing Kable Killers TV…", -1);
+  try {
+    const out = await call("shell", [
+      `appops set ${KKTV} REQUEST_INSTALL_PACKAGES allow`,
+      `dumpsys deviceidle whitelist +${KKTV}`,
+      `cmd appops set ${KKTV} RUN_IN_BACKGROUND allow`,
+      `cmd appops set ${KKTV} RUN_ANY_IN_BACKGROUND allow`,
+      `pm grant ${KKTV} android.permission.POST_NOTIFICATIONS`,
+      `cmd appops set com.nuvio.ckplayer REQUEST_INSTALL_PACKAGES allow`,
+    ].map(c => c + " >/dev/null 2>&1").join("; ") + "; echo OK");
+    hideBusy();
+    if (/OK/.test(out)) toast("✅ Kable Killers TV optimized", 3000); else errorBox("Didn't work", cleanErr(out));
+  } catch (e) { hideBusy(); lostConnection(e); errorBox("Didn't work", e.message); }
+  loadTweaks();
 }
 
 /* ---------- Projectivy Launcher home screen (onn / Google TV) ---------- */
@@ -1124,7 +1168,7 @@ function mockBridge() {
     version: () => "preview", connectedTo: () => "", localIp: () => "192.168.1.23", sharedName: () => "",
     connect: (id, ip, port) => later(id, true, { target: ip + ":" + port, manufacturer: "Amazon", model: "AFTKA", android: "9", sdk: "28" }),
     disconnect: () => {}, key: () => {},
-    shell: (id, c) => later(id, true, c.includes("@@anim") ? "@@anim\n0.5\n@@density\n320\ndef\n@@font\n1.0\n@@playprotect\n1\n@@saver\n1\n@@kkhome\n1\n0\n1\n0\n" : c.includes("for f in") ? "d|0|Android\nd|0|Download\nd|0|Movies\nf|48213504|app-full-armeabi-v7a-debug.apk\nf|1932735283|Big Movie (2024).mkv\nf|2048|notes.txt\nFREE|/dev/block/dm-0  5.2G  3.9G  1.3G  76% /data" : c.startsWith("pm list") ? "package:com.nuvio.tv\npackage:com.nuvio.ckplayer\npackage:com.netflix.ninja\npackage:org.videolan.vlc\npackage:com.esaba.downloader\n" : "ok\n"),
+    shell: (id, c) => later(id, true, c.includes("@@anim") ? "@@anim\n0.5\n@@density\n320\ndef\n@@font\n1.0\n@@playprotect\n1\n@@saver\n1\n@@kktv\n1\n0\n0\n@@kkhome\n1\n0\n1\n0\n" : c.includes("for f in") ? "d|0|Android\nd|0|Download\nd|0|Movies\nf|48213504|app-full-armeabi-v7a-debug.apk\nf|1932735283|Big Movie (2024).mkv\nf|2048|notes.txt\nFREE|/dev/block/dm-0  5.2G  3.9G  1.3G  76% /data" : c.startsWith("pm list") ? "package:com.nuvio.tv\npackage:com.nuvio.ckplayer\npackage:com.netflix.ninja\npackage:org.videolan.vlc\npackage:com.esaba.downloader\n" : "ok\n"),
     scan: id => later(id, true, [{ip:"192.168.1.50",adb:true,name:"Living Room Fire TV",maker:"Amazon",model:"AFTKA"},{ip:"192.168.1.61",adb:false,name:"Bedroom Fire TV",maker:"Amazon",model:"AFTSS"},{ip:"192.168.1.77",adb:true,name:"",maker:"",model:""}], 1200), probe: id => later(id, false, false),
     fetch: (id, url) => later(id, true, url.endsWith("json") || url.includes("apps.json") ? '{"apps":[{"name":"Nebula","description":"Media player","apkUrl":"https://x/Nebula.apk"}]}' :
       '<a class="card" href="https://x/KK-TV.apk"><div class="icon">📺</div><div class="name">Kable Killers TV</div><div class="desc">For Fire TV, onn and Android TV. Version 1.1.13</div></a><a class="card" href="https://x/KK-Mobile.apk"><div class="icon">📱</div><div class="name">Kable Killers Mobile</div><div class="desc">Phone app</div></a>'),
