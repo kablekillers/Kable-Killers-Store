@@ -876,11 +876,11 @@ const TWEAKS = [
     // Only touch the helpers if the main updater could be switched off, so nothing is left half-blocked.
     options: [["Block", "off", `out=$(pm disable-user --user 0 ${FIRE_OTA[0]} 2>&1); echo "$out"; case "$out" in *disabled*) ${FIRE_OTA.slice(1).map(p => `pm disable-user --user 0 ${p} 2>&1`).join("; ")};; esac`],
               ["Allow", "on", FIRE_OTA.map(p => `pm enable ${p}`).join("; ")]] },
-  { id: "finish", on: "both", title: "Close apps when you leave them", desc: "Closes an app's screens as soon as you press Home or switch apps, so apps don't sit open in the background. Downside: apps start from their first screen every time you go back (for example, Kable Killers TV reopens at profile/home), and reopen a little slower.",
+  { id: "finish", on: "both", title: "Close apps when you leave them", desc: "⚠ Not recommended with Kable Killers TV: it can stop the QR sign-in from loading. Closes an app's screens as soon as you press Home or switch apps, so apps don't sit open in the background. Downside: apps start from their first screen every time you go back (for example, Kable Killers TV reopens at profile/home), and reopen a little slower.",
     read: "settings get global always_finish_activities",
     current: out => out.trim() === "1" ? "1" : "0",
     options: [["Off", "0", "settings put global always_finish_activities 0"], ["On", "1", "settings put global always_finish_activities 1"]] },
-  { id: "freezer", on: "both", minSdk: 30, restart: true, title: "Freeze background apps", desc: "Apps you've left stop using the processor until you go back to them. Keeps the stick snappy without closing anything. Takes effect after a restart.",
+  { id: "freezer", on: "both", minSdk: 30, restart: true, title: "Freeze background apps", desc: "⚠ If Kable Killers TV's QR sign-in or alerts stop working, turn this back to Normal. Apps you've left stop using the processor until you go back to them. Keeps the stick snappy without closing anything. Takes effect after a restart.",
     read: "settings get global cached_apps_freezer",
     current: out => out.trim() === "enabled" ? "enabled" : "default",
     options: [["Normal", "default", "settings put global cached_apps_freezer device_default"], ["On", "enabled", "settings put global cached_apps_freezer enabled"]] },
@@ -962,6 +962,7 @@ function renderTweaks() {
       <div class="seg">${t.options.map(([label, val], i) => `<button class="${String(tweaks.state[t.id]) === String(val) ? "on" : ""}" onclick="applyTweak('${t.id}',${i})">${esc(label)}</button>`).join("")}</div>
     </div>`).join("") +
     `<div class="grid2">${ACTIONS.filter(a => a.on === "both" || a.on === kind).map((a, i) => `<button class="btn" onclick="tweakAction(${ACTIONS.indexOf(a)})">${esc(a.label)}</button>`).join("")}</div>
+     <button class="btn block" style="margin-top:10px" onclick="resetTweaks()">↺ Reset all tweaks to normal</button>
      <div class="small" style="margin:10px 4px 0">To remove preinstalled apps you don't use, go to <b>Apps → System</b> and use <b>Disable</b> (you can turn them back on under <b>Disabled</b>).</div>`;
 }
 /* Turns a Java stack trace from the TV into one readable line per problem. */
@@ -1414,6 +1415,26 @@ function recState(d) {
       errorBox("Recording didn't save", d.message || "Something went wrong.");
     }
   }
+}
+
+/* ---------- reset everything the Tweaks list changes ---------- */
+function resetTweaks() {
+  confirmBox("Reset all tweaks?", "Puts animations, screen size, text size, background-app settings, Private DNS, Wi-Fi scanning and similar settings back to the TV's normal values, then restarts Kable Killers TV. Your apps, home screen and remote buttons aren't touched.", "Reset", async () => {
+    showBusy("Resetting tweaks…", -1);
+    try {
+      await call("shell", [
+        "settings put global window_animation_scale 1", "settings put global transition_animation_scale 1", "settings put global animator_duration_scale 1",
+        "wm density reset", "settings put system font_scale 1.0",
+        "settings put global always_finish_activities 0", "settings put global cached_apps_freezer device_default",
+        "device_config delete activity_manager max_cached_processes",
+        "settings put global private_dns_mode opportunistic", "settings delete global private_dns_specifier",
+        "settings put global wifi_scan_always_enabled 1",
+        "am force-stop com.kablekillers.tv",
+      ].map(c => c + " >/dev/null 2>&1").join("; "));
+      hideBusy(); toast("↺ Tweaks reset. Reopen Kable Killers TV.", 4000);
+    } catch (e) { hideBusy(); lostConnection(e); errorBox("Didn't work", e.message); }
+    loadTweaks();
+  });
 }
 
 /* ---------- tools ---------- */
