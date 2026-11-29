@@ -96,6 +96,13 @@ ol{padding-left:20px;margin:6px 0} ol li{margin:4px 0}
 .frow input[type=checkbox]{width:20px;height:20px;accent-color:var(--blue);flex:none}
 .flist{padding:0;overflow:hidden}
 .selbar{position:sticky;top:64px;z-index:4;display:none;margin-bottom:10px}
+#recBar{position:fixed;left:12px;right:12px;top:calc(env(safe-area-inset-top) + 74px);z-index:8;display:none;
+  background:#2a0e12;border:1px solid rgba(255,90,95,.5);border-radius:14px;padding:10px 12px;box-shadow:0 8px 30px rgba(0,0,0,.5)}
+#recBar .dotr{width:12px;height:12px;border-radius:50%;background:var(--bad);box-shadow:0 0 10px var(--bad);animation:blink 1s infinite}
+@keyframes blink{50%{opacity:.25}}
+body.recording main{padding-top:84px}
+.check{display:flex;align-items:center;gap:10px;margin:12px 0 4px;font-weight:600}
+.check input{width:22px;height:22px;accent-color:var(--blue)}
 .banner{border-color:rgba(30,155,255,.5);background:linear-gradient(135deg,#0f2036,#10141c)}
 </style>
 </head>
@@ -258,6 +265,7 @@ ol{padding-left:20px;margin:6px 0} ol li{margin:4px 0}
 
   <h2>Quick actions</h2>
   <div class="grid2">
+    <button class="btn primary" onclick="recordSheet()">🎬 Screen record</button>
     <button class="btn" onclick="screenshot()">📸 Screenshot</button>
     <button class="btn" onclick="deviceInfo()">ℹ Device info</button>
     <button class="btn" onclick="run('am start -a android.settings.SETTINGS','Open Settings')">⚙ Open TV Settings</button>
@@ -295,6 +303,9 @@ ol{padding-left:20px;margin:6px 0} ol li{margin:4px 0}
   <div class="row"><div class="grow"><div class="title" id="busyLabel">Working…</div><div class="small" id="busyDetail"></div></div></div>
   <div class="progress"><div id="busyBar"></div></div>
 </div></div>
+<div id="recBar"><div class="row"><span class="dotr"></span>
+  <div class="grow"><div class="title" id="recTitle">Recording</div><div class="small" id="recSub"></div></div>
+  <button class="btn sm danger" id="recStop" onclick="stopRecording()">■ Stop</button></div></div>
 <div id="toast"></div>
 
 <div class="modal" id="modal" onclick="if(event.target===this)closeModal()"><div class="sheet" id="sheet"></div></div>
@@ -332,6 +343,7 @@ window.kkEvent = (type, d) => {
   else if (type === "allowPrompt") showBusy("Look at your TV", -1, "Tap “Always allow from this computer”, then OK.");
   else if (type === "shared") showShared();
   else if (type === "conn") connState(d.state, d.target);
+  else if (type === "rec") recState(d);
 };
 function call(method, ...args) {
   const id = "c" + (++cbSeq);
@@ -1205,6 +1217,72 @@ async function projAction(act) {
 const KKH_PKG = "com.kablekillers.home";
 const GTV_HOME = ["com.google.android.apps.tv.launcherx", "com.google.android.tungsten.setupwraith"];
 
+/* ---------- screen recording (TV screen + phone mic) ---------- */
+const REC_LIMIT = 3600;
+let recTimer = null, recStart = 0;
+function recordSheet() {
+  if (!requireConn()) return;
+  openModal(`<h3>🎬 Screen record</h3>
+    <p class="small">Records the TV screen for how-to videos. The video is saved on this phone in <b>Movies → KK Installer</b>.</p>
+    <label class="check"><input type="checkbox" id="recMic" checked> 🎙 Record my voice (phone microphone)</label>
+    <ul class="small" style="padding-left:18px;margin:8px 0">
+      <li>Up to <b>60 minutes</b>. Pieces are copied to your phone as you go, so the TV doesn't fill up.</li>
+      <li>Keep KK Installer open while recording. Use its <b>Remote</b> tab or the TV remote to show the steps.</li>
+      <li>The TV's own sound isn't recorded, only your voice. Some apps (like Netflix) show black in recordings.</li>
+    </ul>
+    <div class="grid2" style="margin-top:12px"><button class="btn" onclick="closeModal()">Cancel</button>
+    <button class="btn primary" onclick="startRecording()">● Start recording</button></div>`);
+}
+async function startRecording() {
+  const mic = $("recMic") && $("recMic").checked;
+  closeModal();
+  showBusy("Starting recording…", -1);
+  try {
+    const voice = await call("startRecord", !!mic);
+    hideBusy();
+    if (mic && !voice) toast("Recording without voice", 3000);
+    go("remote");
+  } catch (e) { hideBusy(); lostConnection(e); errorBox("Couldn't start recording", e.message); }
+}
+function stopRecording() {
+  $("recStop").disabled = true;
+  $("recTitle").textContent = "Stopping…";
+  App.stopRecord();
+}
+function fmtTime(sec) { return Math.floor(sec / 60) + ":" + String(sec % 60).padStart(2, "0"); }
+function recState(d) {
+  const bar = $("recBar");
+  if (d.state === "recording") {
+    recStart = Date.now();
+    bar.style.display = "block"; $("recStop").disabled = false; $("recStop").style.display = "";
+    document.body.classList.add("recording");
+    const voice = d.voice ? "🎙 voice on" : "no voice";
+    clearInterval(recTimer);
+    const tick = () => {
+      const sec = Math.min(REC_LIMIT, Math.floor((Date.now() - recStart) / 1000));
+      $("recTitle").textContent = "Recording TV  " + fmtTime(sec) + " / " + fmtTime(REC_LIMIT);
+      $("recSub").textContent = voice + (REC_LIMIT - sec <= 20 ? " · stops automatically at 60:00" : "");
+    };
+    tick(); recTimer = setInterval(tick, 500);
+  } else if (d.state === "saving") {
+    clearInterval(recTimer);
+    $("recTitle").textContent = "Saving video…"; $("recSub").textContent = "Copying the last piece from the TV and adding your voice. Longer videos take a minute.";
+    $("recStop").style.display = "none";
+  } else {
+    clearInterval(recTimer);
+    bar.style.display = "none";
+    document.body.classList.remove("recording");
+    if (d.state === "saved") {
+      openModal(`<h3>✅ Video saved</h3><p class="small" style="word-break:break-all">${esc(d.where)}</p>
+        ${d.share ? `<div class="grid2" style="margin-top:12px"><button class="btn" onclick="App.playVideo()">▶ Play</button>
+        <button class="btn primary" onclick="App.shareVideo()">Share</button></div>` : ""}
+        <button class="btn block" style="margin-top:10px" onclick="closeModal()">Done</button>`);
+    } else if (d.state === "error") {
+      errorBox("Recording didn't save", d.message || "Something went wrong.");
+    }
+  }
+}
+
 /* ---------- tools ---------- */
 function setCmd(c) { $("cmd").value = c; $("cmd").focus(); }
 async function run(cmd, label) {
@@ -1258,7 +1336,10 @@ function mockBridge() {
       '<a class="card" href="https://x/KK-TV.apk"><div class="icon">📺</div><div class="name">Kable Killers TV</div><div class="desc">For Fire TV, onn and Android TV. Version 1.1.13</div></a><a class="card" href="https://x/KK-Mobile.apk"><div class="icon">📱</div><div class="name">Kable Killers Mobile</div><div class="desc">Phone app</div></a>'),
     installUrl: (id, url, name) => { let p = 0; const t = setInterval(() => { p += 0.2; window.kkEvent("progress", { label: "Sending " + name + " to TV", done: p * 30e6, total: 30e6 }); if (p >= 1) { clearInterval(t); window.kkCb(id, true, "Success"); } }, 300); },
     pickAndInstall: id => later(id, false, "cancelled"), pickAndPush: id => later(id, false, "cancelled"),
-    screenshot: id => later(id, false, "Preview only"), installShared: id => later(id, true, "Success")
+    screenshot: id => later(id, false, "Preview only"),
+    startRecord: (id, mic) => { later(id, true, mic); setTimeout(() => window.kkEvent("rec", { state: "recording", voice: mic }), 700); },
+    stopRecord: () => { window.kkEvent("rec", { state: "saving" }); setTimeout(() => window.kkEvent("rec", { state: "saved", where: "Movies/KK Installer/KK-HowTo-2026-11-28-223000.mp4", share: true }), 1200); },
+    isRecording: () => false, shareVideo: () => {}, playVideo: () => {}, installShared: id => later(id, true, "Success")
   };
 }
 </script>

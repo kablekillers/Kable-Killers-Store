@@ -1,8 +1,10 @@
 package com.kablekillers.installer;
 
+import android.Manifest;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
@@ -50,12 +52,21 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Locale;
 
 public class MainActivity extends Activity {
     private static final String HOST = "appassets.androidplatform.net";
     private static final String HOME = "https://" + HOST + "/assets/index.html";
     private static final int REQ_PICK_APK = 21;
     private static final int REQ_PICK_FILE = 22;
+    private static final int REQ_MIC = 31;
+
+    // Screen recording (TV screen via screenrecord + optional phone mic)
+    private static volatile boolean recording;
+    private static Uri lastVideo;
+    private String pendingRecCb;
 
     // Kept across screen rotations / activity restarts.
     private static AdbConnection conn;
@@ -145,6 +156,159 @@ public class MainActivity extends Activity {
                 toast("Couldn't open that file: " + e.getMessage());
             }
         });
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_MIC && pendingRecCb != null) {
+            String cb = pendingRecCb;
+            pendingRecCb = null;
+            boolean ok = grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+            if (!ok) toast("Recording without your voice (microphone permission was not allowed).");
+            beginRecording(cb, ok);
+        }
+    }
+
+    private void recEvent(String state, String key, Object value) {
+        try {
+            JSONObject o = new JSONObject().put("state", state);
+            if (key != null) o.put(key, value);
+            event("rec", o);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static final String REC_DIR = "/sdcard";
+    private static final String REC_STOP = "/data/local/tmp/kk_rec_stop";
+    private static final int REC_MAX_PIECES = 20; // 20 x 3 min = 60 min
+
+    /**
+     * Records the TV screen in 3-minute pieces (the TV recorder's limit), copying each finished
+     * piece to the phone right away so the stick doesn't fill up, then joins them with the voice.
+     */
+    private void beginRecording(String cb, boolean withMic) {
+        recording = true;
+        new Thread(() -> {
+            File dir = new File(getCacheDir(), "rec");
+            deleteTree(dir);
+            //noinspection ResultOfMethodCallIgnored
+            dir.mkdirs();
+            File voice = new File(dir, "voice.m4a");
+            File merged = new File(dir, "final.mp4");
+            android.media.MediaRecorder mic = null;
+            boolean answered = false;
+            List<Double> starts = new ArrayList<>();
+            List<Future<?>> pulls = new ArrayList<>();
+            double end = -1;
+            StringBuilder tvErrors = new StringBuilder();
+            try {
+                AdbConnection c = need();
+                c.shell("rm -f " + REC_DIR + "/kk_rec_*.mp4 " + REC_STOP);
+                if (withMic) {
+                    try {
+                        mic = RecordingTools.startMic(voice);
+                    } catch (Exception e) {
+                        mic = null;
+                        toast("Couldn't use the microphone, so this recording has no voice.");
+                    }
+                }
+                done(cb, mic != null);
+                answered = true;
+                recEvent("recording", "voice", mic != null);
+
+                String piece = REC_DIR + "/kk_rec_$i.mp4";
+                String loop = "i=0; while [ ! -f " + REC_STOP + " ] && [ $i -lt " + REC_MAX_PIECES + " ]; do "
+                        + "echo \"SEG $i $(cut -d' ' -f1 /proc/uptime)\"; "
+                        + "screenrecord --size 1920x1080 --bit-rate 5000000 --time-limit 180 " + piece + " 2>&1; "
+                        + "[ -s " + piece + " ] || screenrecord --bit-rate 5000000 --time-limit 180 " + piece + " 2>&1; "
+                        + "[ -s " + piece + " ] || break; "
+                        + "i=$((i+1)); done; echo \"END $(cut -d' ' -f1 /proc/uptime)\"";
+                try (com.kablekillers.installer.adb.AdbStream st = c.open("shell:" + loop);
+                     java.io.BufferedReader rd = new java.io.BufferedReader(
+                             new java.io.InputStreamReader(st.inputStream(), "UTF-8"))) {
+                    String line;
+                    while ((line = rd.readLine()) != null) {
+                        line = line.trim();
+                        if (line.startsWith("SEG ")) {
+                            String[] p = line.split("\\s+");
+                            int idx = Integer.parseInt(p[1]);
+                            starts.add(Double.parseDouble(p[2]));
+                            if (idx > 0) pulls.add(pullPiece(idx - 1, dir));
+                        } else if (line.startsWith("END ")) {
+                            end = Double.parseDouble(line.split("\\s+")[1]);
+                        } else if (!line.isEmpty() && tvErrors.length() < 500) {
+                            tvErrors.append(line).append('\n');
+                        }
+                    }
+                }
+                RecordingTools.stopMic(mic);
+                mic = null;
+                recording = false;
+                recEvent("saving", null, null);
+                if (!starts.isEmpty()) pulls.add(pullPiece(starts.size() - 1, dir));
+                for (Future<?> f : pulls) {
+                    try {
+                        f.get(10, TimeUnit.MINUTES);
+                    } catch (Exception ignored) {
+                    }
+                }
+
+                List<File> pieces = new ArrayList<>();
+                List<Long> offsets = new ArrayList<>();
+                for (int i = 0; i < starts.size(); i++) {
+                    File f = new File(dir, "piece_" + i + ".mp4");
+                    if (f.length() < 1000) continue;
+                    pieces.add(f);
+                    offsets.add((long) ((starts.get(i) - starts.get(0)) * 1_000_000L));
+                }
+                if (pieces.isEmpty()) {
+                    String why = tvErrors.toString().trim();
+                    throw new IOException(why.isEmpty() ? "The TV didn't save a recording." : "The TV couldn't record: " + why);
+                }
+                long totalUs = end > 0 ? (long) ((end - starts.get(0)) * 1_000_000L) : 0;
+                RecordingTools.mux(pieces, offsets, voice.length() > 0 ? voice : null, totalUs, merged);
+                String name = "KK-HowTo-" + new SimpleDateFormat("yyyy-MM-dd-HHmmss", Locale.US).format(new Date()) + ".mp4";
+                String[] where = new String[1];
+                lastVideo = RecordingTools.saveToMovies(this, merged, name, where);
+                event("rec", new JSONObject().put("state", "saved").put("where", where[0]).put("share", lastVideo != null));
+            } catch (Exception e) {
+                RecordingTools.stopMic(mic);
+                recording = false;
+                if (!answered) fail(cb, e);
+                recEvent("error", "message", e.getMessage() == null ? e.toString() : e.getMessage());
+            } finally {
+                deleteTree(dir);
+                adbExec.execute(() -> {
+                    try {
+                        withConn(cc -> cc.shell("rm -f " + REC_DIR + "/kk_rec_*.mp4 " + REC_STOP));
+                    } catch (Exception ignored) {
+                    }
+                });
+            }
+        }, "kk-record").start();
+    }
+
+    /** Copies one finished 3-minute piece off the TV and deletes it there. */
+    private Future<?> pullPiece(int i, File dir) {
+        return adbExec.submit(() -> {
+            String remote = REC_DIR + "/kk_rec_" + i + ".mp4";
+            try {
+                withConn(c -> {
+                    AdbSync.pull(c, remote, new File(dir, "piece_" + i + ".mp4"));
+                    c.shell("rm -f " + remote);
+                    return null;
+                });
+            } catch (Exception ignored) {
+            }
+        });
+    }
+
+    private static void deleteTree(File f) {
+        File[] kids = f.listFiles();
+        if (kids != null) for (File k : kids) deleteTree(k);
+        //noinspection ResultOfMethodCallIgnored
+        f.delete();
     }
 
     @Override
@@ -531,6 +695,65 @@ public class MainActivity extends Activity {
                 return;
             }
             runInstall(cb, lastApk, lastName);
+        }
+
+        /** Starts recording the TV screen, with the phone's mic if withMic (asks permission first). */
+        @JavascriptInterface
+        public void startRecord(String cb, boolean withMic) {
+            main.post(() -> {
+                if (recording) {
+                    fail(cb, "Already recording.");
+                    return;
+                }
+                if (withMic && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                    pendingRecCb = cb;
+                    requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_MIC);
+                    return;
+                }
+                beginRecording(cb, withMic);
+            });
+        }
+
+        @JavascriptInterface
+        public void stopRecord() {
+            adbExec.execute(() -> {
+                try {
+                    withConn(c -> c.shell("touch " + REC_STOP + "; pkill -INT screenrecord 2>/dev/null || kill -2 $(pidof screenrecord) 2>/dev/null; echo"));
+                } catch (Exception e) {
+                    toast(e.getMessage());
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public boolean isRecording() {
+            return recording;
+        }
+
+        @JavascriptInterface
+        public void shareVideo() {
+            if (lastVideo == null) return;
+            main.post(() -> {
+                Intent i = new Intent(Intent.ACTION_SEND).setType("video/mp4")
+                        .putExtra(Intent.EXTRA_STREAM, lastVideo)
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                try {
+                    startActivity(Intent.createChooser(i, "Share video"));
+                } catch (ActivityNotFoundException ignored) {
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void playVideo() {
+            if (lastVideo == null) return;
+            main.post(() -> {
+                try {
+                    startActivity(new Intent(Intent.ACTION_VIEW).setDataAndType(lastVideo, "video/mp4")
+                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
+                } catch (ActivityNotFoundException ignored) {
+                }
+            });
         }
 
         /** Copies a file bundled in this app (e.g. the Kable Killers wallpaper) onto the TV. */
