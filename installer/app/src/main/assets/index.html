@@ -889,7 +889,7 @@ const TWEAKS = [
     options: [["Off", "0", "settings put global wifi_scan_always_enabled 0"], ["On", "1", "settings put global wifi_scan_always_enabled 1"]] },
   { id: "dns", on: "both", minSdk: 28, title: "Private DNS", desc: "Skips your internet company's DNS. Some providers block streaming sites through DNS, which makes add-on links fail. Cloudflare = fast and private; AdGuard = also blocks ads (rarely, it can block a stream host — switch back if links stop working).",
     read: "echo $(settings get global private_dns_mode) $(settings get global private_dns_specifier)",
-    current: out => /hostname .*cloudflare/.test(out) ? "cf" : /hostname .*adguard/.test(out) ? "ag" : "off",
+    current: out => /hostname .*(one\.one\.one\.one|cloudflare)/.test(out) ? "cf" : /hostname .*adguard/.test(out) ? "ag" : "off",
     options: [["Off", "off", "settings put global private_dns_mode opportunistic; settings delete global private_dns_specifier"],
               ["Cloudflare", "cf", "settings put global private_dns_specifier one.one.one.one; settings put global private_dns_mode hostname"],
               ["AdGuard", "ag", "settings put global private_dns_specifier dns.adguard-dns.com; settings put global private_dns_mode hostname"]] },
@@ -968,6 +968,17 @@ async function applyTweak(id, i) {
         "This Fire TV's software locks the system update service, so updates can't be blocked over ADB. Nothing was changed.\n\nTip: Fire TV only installs updates when it restarts or sits idle overnight. Leaving it plugged in and connected doesn't make updates happen sooner.");
     }
     else if (/Error|Exception|denied|not allowed|Unknown/i.test(out)) { errorBox("This TV didn't allow that", cleanErr(out)); }
+    else if (id === "dns" && val !== "off") {
+      showBusy("Checking that the TV is using it…", -1);
+      await new Promise(r => setTimeout(r, 4000));
+      const host = val === "cf" ? "one.one.one.one" : "dns.adguard-dns.com";
+      const chk = await call("shell", "dumpsys connectivity 2>/dev/null | grep -i -m5 'private.*dns\\|privatedns'").catch(() => "");
+      hideBusy();
+      if (chk.toLowerCase().includes(host)) toast("✅ " + label + " DNS is set and in use", 4000);
+      else errorBox(label + " DNS saved",
+        "The setting is saved, but this TV didn't confirm it's using it. Some Fire TV software ignores Private DNS.\n\n" +
+        "To test: open a Kable Killers TV link that wasn't working before. If nothing changed, set this back to Off.");
+    }
     else if (t.restart) { confirmBox(t.title + ": " + label, "This takes effect after the TV restarts. Restart it now?", "Restart TV", () => run("reboot", "Restart")); }
     else { toast("✓ " + t.title + ": " + label); }
     loadTweaks();
