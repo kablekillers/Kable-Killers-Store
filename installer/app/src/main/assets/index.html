@@ -972,7 +972,7 @@ function projCard(kind) {
       ? `Projectivy is the home screen. <button class="btn sm" style="margin-top:6px" onclick="projAction('undo')">↩ Back to Google TV home</button>`
       : `<button class="btn sm primary" style="margin-top:6px" onclick="projAction('use')">Use Projectivy as home screen</button>`)}
     ${step(4, false, "Continue Watching row", "Kable Killers TV publishes a Continue Watching row. In Projectivy, edit the home screen and turn on Kable Killers TV's Continue Watching.")}
-    ${h.installed ? `<div class="small" style="margin-top:12px">The earlier Kable Killers Home app is on this TV. <button class="btn sm" onclick="projAction('removeKkh')">Remove it</button></div>` : ""}
+    ${h.installed ? `<div class="small" style="margin-top:12px">The old Kable Killers Home app is still on this TV. <button class="btn sm" onclick="projAction('removeKkh')">Remove it</button></div>` : ""}
   </div>`;
 }
 async function projAction(act) {
@@ -1048,63 +1048,9 @@ async function projAction(act) {
   loadTweaks();
 }
 
-/* ---------- Kable Killers Home (custom home screen) ---------- */
+/* ---------- Kable Killers Home (retired; only kept so old installs can be removed) ---------- */
 const KKH_PKG = "com.kablekillers.home";
 const GTV_HOME = ["com.google.android.apps.tv.launcherx", "com.google.android.tungsten.setupwraith"];
-function homeCard(kind) {
-  const h = tweaks.home || {};
-  const fire = kind === "fire";
-  let status, buttons;
-  if (!h.installed) {
-    status = fire ? "Not installed. On Fire TV it opens as an app (Amazon doesn't allow other home screens)." : "Not installed yet.";
-    buttons = `<button class="btn primary block" onclick="homeAction('${fire ? "install" : "installUse"}')">${fire ? "⬇ Install Kable Killers Home" : "🏠 Install & use as home screen"}</button>`;
-  } else if (fire) {
-    status = "Installed. Open it from the Fire TV apps list.";
-    buttons = `<div class="grid2"><button class="btn primary" onclick="homeAction('open')">▶ Open it</button><button class="btn" onclick="homeAction('install')">⬆ Update</button></div>`;
-  } else if (h.active) {
-    status = "✅ Kable Killers Home is this TV's home screen.";
-    buttons = `<div class="grid2"><button class="btn" onclick="homeAction('undo')">↩ Back to Google TV home</button><button class="btn" onclick="homeAction('install')">⬆ Update</button></div>`;
-  } else {
-    status = "Installed, but the Google TV home screen is still in use.";
-    buttons = `<div class="grid2"><button class="btn primary" onclick="homeAction('use')">🏠 Use as home screen</button><button class="btn" onclick="homeAction('install')">⬆ Update</button></div>`;
-  }
-  return `<div class="card banner">
-    <div class="title" style="white-space:normal">🏠 Kable Killers Home</div>
-    <div class="small" style="margin:2px 0 8px">A home screen with the Kable Killers background, Top 25 Movies and Top 25 TV Shows that open straight in Kable Killers TV, and your apps.</div>
-    <div class="small" style="margin-bottom:10px;color:var(--text)">${esc(status)}</div>${buttons}</div>`;
-}
-async function homeApkUrl() {
-  if (!storeLoaded || !store.length) await loadStore(true);
-  const it = store.find(x => /kable killers home/i.test(x.name));
-  if (!it) throw new Error("Kable Killers Home isn't in the store yet. Try again in a few minutes.");
-  return it.url;
-}
-async function homeAction(act) {
-  try {
-    if (act === "install" || act === "installUse") {
-      const url = await homeApkUrl();
-      showBusy("Installing Kable Killers Home…", -1);
-      await call("installUrl", url, "Kable Killers Home");
-      if (act === "install") { hideBusy(); toast("✅ Kable Killers Home installed"); loadTweaks(); return; }
-    }
-    if (act === "install" || act === "installUse" || act === "use") {
-      if (act === "use") showBusy("Switching home screen…", -1);
-      const out = await call("shell", GTV_HOME.map(p => `pm disable-user --user 0 ${p} 2>&1`).join("; ") +
-        "; am start -a android.intent.action.MAIN -c android.intent.category.HOME 2>&1");
-      hideBusy();
-      if (/disabled/i.test(out)) toast("✅ Kable Killers Home is now the home screen", 3500);
-      else errorBox("This TV didn't allow switching", out.trim());
-    } else if (act === "undo") {
-      showBusy("Restoring Google TV home…", -1);
-      await call("shell", GTV_HOME.map(p => `pm enable ${p} 2>&1`).join("; ") + "; input keyevent 3");
-      hideBusy(); toast("Google TV home screen is back");
-    } else if (act === "open") {
-      await call("shell", "monkey -p " + KKH_PKG + " -c android.intent.category.LEANBACK_LAUNCHER 1 2>&1");
-      toast("Opening on the TV");
-    }
-  } catch (e) { hideBusy(); lostConnection(e); if (e.message !== "cancelled") installError(e, "Kable Killers Home"); }
-  loadTweaks();
-}
 
 /* ---------- tools ---------- */
 function setCmd(c) { $("cmd").value = c; $("cmd").focus(); }
