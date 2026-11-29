@@ -938,7 +938,7 @@ async function loadTweaks() {
 function renderTweaks() {
   const kind = conn && conn.kind || "tv";
   const list = TWEAKS.filter(tweakApplies);
-  $("tweakList").innerHTML = kktvCard() + projCard(kind) + list.map(t => isLocked(t.id) && tweaks.state[t.id] !== "off" ? `<div class="card">
+  $("tweakList").innerHTML = kktvCard() + projCard(kind) + fireSoundCard(kind) + list.map(t => isLocked(t.id) && tweaks.state[t.id] !== "off" ? `<div class="card">
       <div class="title" style="white-space:normal">${esc(t.title)}</div>
       <div class="small" style="margin:2px 0 0">🔒 Not possible on this Fire TV: Amazon locks this on its newer software.</div></div>` : `<div class="card">
       <div class="title" style="white-space:normal">${esc(t.title)}</div>
@@ -989,6 +989,21 @@ async function tweakAction(i) {
   showBusy(a.label.replace(/^\S+\s/, "") + "…", -1);
   try { const out = (await call("shell", a.cmd(conn.kind) + " 2>&1")).trim(); hideBusy(); toast(/No activities|Error/i.test(out) ? "Kable Killers TV isn't installed on this TV" : (out.split("\n").pop() || "Done"), 3000); }
   catch (e) { hideBusy(); lostConnection(e); errorBox("Didn't work", e.message); }
+}
+
+/* ---------- Fire TV surround sound (Amazon keeps this in its own menu) ---------- */
+function fireSoundCard(kind) {
+  if (kind !== "fire") return "";
+  return `<div class="card"><div class="title">🔊 Surround sound</div>
+    <div class="small" style="margin:2px 0 10px">For soundbars and receivers: on the TV pick <b>Surround Sound → Best Available</b> (or Dolby Digital Plus) so Kable Killers TV's audio passthrough works. Choose <b>Stereo</b> if sound cuts out.</div>
+    <button class="btn block" onclick="fireSound()">Open sound settings on the TV</button></div>`;
+}
+async function fireSound() {
+  try {
+    const out = await call("shell", "am start -a android.settings.SOUND_SETTINGS 2>&1");
+    if (/Error|unable/i.test(out)) await call("shell", "am start -a android.settings.SETTINGS 2>&1");
+    toast("Sound settings opened on the TV (Display & Sounds → Audio)", 4000);
+  } catch (e) { lostConnection(e); errorBox("Didn't work", e.message); }
 }
 
 /* ---------- Kable Killers TV optimizer ---------- */
