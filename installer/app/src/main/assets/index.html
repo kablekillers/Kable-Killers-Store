@@ -954,6 +954,7 @@ function projCard(kind) {
   return `<div class="card banner">
     <div class="title" style="white-space:normal">🏠 Kable Killers home screen (Projectivy)</div>
     <div class="small" style="margin-top:2px">Projectivy Launcher with the Kable Killers wallpaper and Kable Killers TV's rows.</div>
+    ${h.active || h.proj || h.installed ? `<button class="btn block" style="margin-top:10px" onclick="projAction('revert')">↩ Revert to Google TV launcher</button>` : ""}
     ${step(1, h.proj, "Install Projectivy Launcher", h.proj ? "Installed." :
       `It's free on the Play Store. <button class="btn sm primary" style="margin-top:6px" onclick="projAction('store')">Open it in Play Store on the TV</button><br>Then press <b>Install</b> on the TV and come back here.`)}
     ${step(2, false, "Kable Killers wallpaper", !h.proj ? "Do step 1 first." :
@@ -1009,6 +1010,24 @@ async function projAction(act) {
       hideBusy();
       if (/disabled/i.test(out)) toast("✅ Projectivy is now the home screen", 3500);
       else errorBox("This TV didn't allow switching", cleanErr(out));
+    } else if (act === "revert") {
+      showBusy("Switching back to the Google TV launcher…", -1);
+      const out = await call("shell", GTV_HOME.map(p => `pm enable ${p} 2>&1`).join("; ") +
+        `; c=$(cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME ${GTV_HOME[0]} 2>/dev/null | tail -1); ` +
+        `case "$c" in */*) cmd package set-home-activity "$c" >/dev/null 2>&1;; esac; input keyevent 3; echo REVERTED`);
+      hideBusy();
+      const h = tweaks.home || {};
+      if (!/REVERTED/.test(out)) { errorBox("Didn't work", cleanErr(out)); }
+      else if (h.proj || h.installed) {
+        openModal(`<h3>Google TV launcher is back</h3>
+          <p class="small">Press Home on the remote to check. If ${h.proj ? "Projectivy" : "Kable Killers Home"} still shows up, remove it so it can't take over the Home button.</p>
+          <div class="grid2" style="margin-top:14px"><button class="btn" onclick="closeModal()">Done</button>
+          <button class="btn danger" onclick="closeModal();projAction('${h.proj ? "removeProj" : "removeKkh"}')">Remove ${h.proj ? "Projectivy" : "it"}</button></div>`);
+      } else toast("✅ Google TV launcher is back", 3500);
+    } else if (act === "removeProj") {
+      showBusy("Removing Projectivy…", -1);
+      await call("shell", `pm uninstall ${PROJ_PKG} 2>&1; input keyevent 3`);
+      hideBusy(); toast("Projectivy removed");
     } else if (act === "undo") {
       showBusy("Restoring Google TV home…", -1);
       await call("shell", GTV_HOME.map(p => `pm enable ${p} 2>&1`).join("; ") + "; input keyevent 3");
