@@ -182,14 +182,19 @@ public class MainActivity extends Activity {
 
     private static final String REC_DIR = "/sdcard";
     private static final String REC_STOP = "/data/local/tmp/kk_rec_stop";
+    private static final String REC_SCRIPT = "/data/local/tmp/kk_rec.sh";
+    private static final String REC_LOG = "/data/local/tmp/kk_rec.log";
     private static final int REC_MAX_PIECES = 20; // 20 x 3 min = 60 min
+    private static volatile boolean recStopRequested;
 
     /**
-     * Records the TV screen in 3-minute pieces (the TV recorder's limit), copying each finished
-     * piece to the phone right away so the stick doesn't fill up, then joins them with the voice.
+     * Records the TV screen in 3-minute pieces (the TV recorder's limit). The recording loop runs
+     * on the TV by itself (so a Wi-Fi blip can't cut it short) and the app checks on it; pieces are
+     * copied to the phone after Stop so nothing slows the TV down while recording.
      */
     private void beginRecording(String cb, boolean withMic) {
         recording = true;
+        recStopRequested = false;
         new Thread(() -> {
             File dir = new File(getCacheDir(), "rec");
             deleteTree(dir);
@@ -199,13 +204,38 @@ public class MainActivity extends Activity {
             File merged = new File(dir, "final.mp4");
             android.media.MediaRecorder mic = null;
             boolean answered = false;
-            List<Double> starts = new ArrayList<>();
-            List<Future<?>> pulls = new ArrayList<>();
-            double end = -1;
-            StringBuilder tvErrors = new StringBuilder();
             try {
-                AdbConnection c = need();
-                c.shell("rm -f " + REC_DIR + "/kk_rec_*.mp4 " + REC_STOP);
+                boolean sharp = "sharp".equals(recQuality);
+                String size = sharp ? "1920x1080" : "1280x720";
+                long rate = sharp ? 20_000_000L : 12_000_000L;
+
+                // How many 3-minute pieces fit in the TV's free space (pieces stay on the TV until Stop).
+                String dfOut = withConn(c -> c.shell("touch " + REC_STOP + "; pkill -INT screenrecord 2>/dev/null; sleep 1; "
+                        + "rm -f " + REC_DIR + "/kk_rec_*.mp4 " + REC_STOP + " " + REC_LOG + "; df -k " + REC_DIR + " 2>/dev/null | tail -1"));
+                long freeKb = parseFreeKb(dfOut);
+                long pieceKb = rate / 8 * 180 / 1024 * 105 / 100;
+                int maxPieces = freeKb > 0 ? (int) Math.max(1, Math.min(REC_MAX_PIECES, (freeKb * 85 / 100) / pieceKb)) : 6;
+
+                String script = "STOP=" + REC_STOP + "\n"
+                        + "i=0\n"
+                        + "while [ ! -f $STOP ] && [ $i -lt " + maxPieces + " ]; do\n"
+                        + "  echo \"SEG $i $(cut -d' ' -f1 /proc/uptime)\"\n"
+                        + "  F=" + REC_DIR + "/kk_rec_$i.mp4\n"
+                        + "  screenrecord --size " + size + " --bit-rate " + rate + " --time-limit 180 $F\n"
+                        + "  [ -s $F ] || screenrecord --bit-rate " + rate + " --time-limit 180 $F\n"
+                        + "  [ -s $F ] || break\n"
+                        + "  i=$((i+1))\n"
+                        + "done\n"
+                        + "echo \"END $(cut -d' ' -f1 /proc/uptime)\"\n";
+                File sf = new File(dir, "kk_rec.sh");
+                try (OutputStream os = new FileOutputStream(sf)) {
+                    os.write(script.getBytes("UTF-8"));
+                }
+                withConn(c -> {
+                    AdbSync.push(c, sf, REC_SCRIPT, null);
+                    return null;
+                });
+
                 if (withMic) {
                     try {
                         mic = RecordingTools.startMic(voice);
@@ -214,63 +244,80 @@ public class MainActivity extends Activity {
                         toast("Couldn't use the microphone, so this recording has no voice.");
                     }
                 }
-                done(cb, mic != null);
+                // Start the loop detached from this ADB session so it keeps running on its own.
+                withConn(c -> c.shell("cd /data/local/tmp; if command -v setsid >/dev/null 2>&1; then "
+                        + "setsid nohup sh " + REC_SCRIPT + " > " + REC_LOG + " 2>&1 < /dev/null & "
+                        + "else nohup sh " + REC_SCRIPT + " > " + REC_LOG + " 2>&1 < /dev/null & fi; echo started"));
+                done(cb, new JSONObject().put("voice", mic != null).put("limit", maxPieces * 180));
                 answered = true;
                 recEvent("recording", "voice", mic != null);
 
-                String piece = REC_DIR + "/kk_rec_$i.mp4";
-                // smooth: 720p (sticks keep up, menus stay crisp at a high data rate); sharp: 1080p for small text
-                boolean sharp = "sharp".equals(recQuality);
-                String size = sharp ? "1920x1080" : "1280x720";
-                String rate = sharp ? "20000000" : "12000000";
-                String loop = "i=0; while [ ! -f " + REC_STOP + " ] && [ $i -lt " + REC_MAX_PIECES + " ]; do "
-                        + "echo \"SEG $i $(cut -d' ' -f1 /proc/uptime)\"; "
-                        + "screenrecord --size " + size + " --bit-rate " + rate + " --time-limit 180 " + piece + " 2>&1; "
-                        + "[ -s " + piece + " ] || screenrecord --bit-rate " + rate + " --time-limit 180 " + piece + " 2>&1; "
-                        + "[ -s " + piece + " ] || break; "
-                        + "i=$((i+1)); done; echo \"END $(cut -d' ' -f1 /proc/uptime)\"";
-                try (com.kablekillers.installer.adb.AdbStream st = c.open("shell:" + loop);
-                     java.io.BufferedReader rd = new java.io.BufferedReader(
-                             new java.io.InputStreamReader(st.inputStream(), "UTF-8"))) {
-                    String line;
-                    while ((line = rd.readLine()) != null) {
+                // Watch the TV's log until the loop says END (after Stop, a time limit or full storage).
+                List<Double> starts = new ArrayList<>();
+                double end = -1;
+                String extra = "";
+                long stopAt = 0;
+                int failures = 0;
+                while (end < 0) {
+                    Thread.sleep(1500);
+                    if (recStopRequested && stopAt == 0) stopAt = System.currentTimeMillis();
+                    if (stopAt > 0 && System.currentTimeMillis() - stopAt > 30000) break; // TV never finished; use what we have
+                    String log;
+                    try {
+                        log = withConn(c -> c.shell("cat " + REC_LOG + " 2>/dev/null"));
+                        failures = 0;
+                    } catch (IOException e) {
+                        if (++failures > 40) throw new IOException("Lost the connection to the TV during recording.", e);
+                        continue;
+                    }
+                    starts.clear();
+                    StringBuilder other = new StringBuilder();
+                    for (String line : log.split("\n")) {
                         line = line.trim();
                         if (line.startsWith("SEG ")) {
                             String[] p = line.split("\\s+");
-                            int idx = Integer.parseInt(p[1]);
-                            starts.add(Double.parseDouble(p[2]));
-                            if (idx > 0) pulls.add(pullPiece(idx - 1, dir));
+                            if (p.length >= 3) starts.add(Double.parseDouble(p[2]));
                         } else if (line.startsWith("END ")) {
                             end = Double.parseDouble(line.split("\\s+")[1]);
-                        } else if (!line.isEmpty() && tvErrors.length() < 500) {
-                            tvErrors.append(line).append('\n');
+                        } else if (!line.isEmpty() && other.length() < 500) {
+                            other.append(line).append('\n');
                         }
                     }
+                    extra = other.toString();
                 }
                 RecordingTools.stopMic(mic);
                 mic = null;
                 recording = false;
-                recEvent("saving", null, null);
-                if (!starts.isEmpty()) pulls.add(pullPiece(starts.size() - 1, dir));
-                for (Future<?> f : pulls) {
-                    try {
-                        f.get(10, TimeUnit.MINUTES);
-                    } catch (Exception ignored) {
-                    }
-                }
 
+                // Copy the pieces off the TV, deleting each one there once it's on the phone.
                 List<File> pieces = new ArrayList<>();
                 List<Long> offsets = new ArrayList<>();
                 for (int i = 0; i < starts.size(); i++) {
+                    recEvent("saving", "detail", "Copying piece " + (i + 1) + " of " + starts.size() + " from the TV…");
                     File f = new File(dir, "piece_" + i + ".mp4");
+                    final int idx = i;
+                    for (int attempt = 0; attempt < 3 && f.length() < 1000; attempt++) {
+                        try {
+                            withConn(c -> {
+                                AdbSync.pull(c, REC_DIR + "/kk_rec_" + idx + ".mp4", f);
+                                return null;
+                            });
+                        } catch (IOException ignored) {
+                        }
+                    }
+                    try {
+                        withConn(c -> c.shell("rm -f " + REC_DIR + "/kk_rec_" + idx + ".mp4"));
+                    } catch (IOException ignored) {
+                    }
                     if (f.length() < 1000) continue;
                     pieces.add(f);
                     offsets.add((long) ((starts.get(i) - starts.get(0)) * 1_000_000L));
                 }
                 if (pieces.isEmpty()) {
-                    String why = tvErrors.toString().trim();
+                    String why = extra.trim();
                     throw new IOException(why.isEmpty() ? "The TV didn't save a recording." : "The TV couldn't record: " + why);
                 }
+                recEvent("saving", "detail", "Putting the video together" + (voice.length() > 0 ? " with your voice…" : "…"));
                 long totalUs = end > 0 ? (long) ((end - starts.get(0)) * 1_000_000L) : 0;
                 RecordingTools.mux(pieces, offsets, voice.length() > 0 ? voice : null, totalUs, merged);
                 String name = "KK-HowTo-" + new SimpleDateFormat("yyyy-MM-dd-HHmmss", Locale.US).format(new Date()) + ".mp4";
@@ -286,7 +333,8 @@ public class MainActivity extends Activity {
                 deleteTree(dir);
                 adbExec.execute(() -> {
                     try {
-                        withConn(cc -> cc.shell("rm -f " + REC_DIR + "/kk_rec_*.mp4 " + REC_STOP));
+                        withConn(cc -> cc.shell("touch " + REC_STOP + "; pkill -INT screenrecord 2>/dev/null; "
+                                + "rm -f " + REC_DIR + "/kk_rec_*.mp4 " + REC_SCRIPT + " " + REC_LOG));
                     } catch (Exception ignored) {
                     }
                 });
@@ -294,19 +342,24 @@ public class MainActivity extends Activity {
         }, "kk-record").start();
     }
 
-    /** Copies one finished 3-minute piece off the TV and deletes it there. */
-    private Future<?> pullPiece(int i, File dir) {
-        return adbExec.submit(() -> {
-            String remote = REC_DIR + "/kk_rec_" + i + ".mp4";
+    /** Free space in KB from `df -k` (toybox) or the older "X available" style. */
+    static long parseFreeKb(String df) {
+        if (df == null) return -1;
+        String line = df.trim();
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("([0-9.]+)([KMG])\\s+available", java.util.regex.Pattern.CASE_INSENSITIVE).matcher(line);
+        if (m.find()) {
+            double v = Double.parseDouble(m.group(1));
+            char u = Character.toUpperCase(m.group(2).charAt(0));
+            return (long) (u == 'G' ? v * 1024 * 1024 : u == 'M' ? v * 1024 : v);
+        }
+        String[] p = line.split("\\s+");
+        if (p.length >= 4) {
             try {
-                withConn(c -> {
-                    AdbSync.pull(c, remote, new File(dir, "piece_" + i + ".mp4"));
-                    c.shell("rm -f " + remote);
-                    return null;
-                });
-            } catch (Exception ignored) {
+                return Long.parseLong(p[3]);
+            } catch (NumberFormatException ignored) {
             }
-        });
+        }
+        return -1;
     }
 
     private static void deleteTree(File f) {
@@ -724,6 +777,7 @@ public class MainActivity extends Activity {
         public void stopRecord() {
             adbExec.execute(() -> {
                 try {
+                    recStopRequested = true;
                     withConn(c -> c.shell("touch " + REC_STOP + "; pkill -INT screenrecord 2>/dev/null || kill -2 $(pidof screenrecord) 2>/dev/null; echo"));
                 } catch (Exception e) {
                     toast(e.getMessage());

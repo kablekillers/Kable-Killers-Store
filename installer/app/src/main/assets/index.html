@@ -1218,7 +1218,7 @@ const KKH_PKG = "com.kablekillers.home";
 const GTV_HOME = ["com.google.android.apps.tv.launcherx", "com.google.android.tungsten.setupwraith"];
 
 /* ---------- screen recording (TV screen + phone mic) ---------- */
-const REC_LIMIT = 3600;
+let REC_LIMIT = 3600;
 let recTimer = null, recStart = 0;
 function recordSheet() {
   if (!requireConn()) return;
@@ -1232,7 +1232,7 @@ function recordSheet() {
     </div>
     <div class="small" style="margin-top:6px">Smooth is best for most how-tos. Sharpest makes small text crisper but can stutter on slower sticks.</div>
     <ul class="small" style="padding-left:18px;margin:8px 0">
-      <li>Up to <b>60 minutes</b>. Pieces are copied to your phone as you go, so the TV doesn't fill up.</li>
+      <li>Up to <b>60 minutes</b> (less if the stick is low on space). After you stop, it copies the video to your phone, which takes a few minutes for long recordings.</li>
       <li>Keep KK Installer open while recording. Use its <b>Remote</b> tab or the TV remote to show the steps.</li>
       <li>The TV's own sound isn't recorded, only your voice. Some apps (like Netflix) show black in recordings.</li>
     </ul>
@@ -1251,8 +1251,11 @@ async function startRecording() {
   closeModal();
   showBusy("Starting recording…", -1);
   try {
-    const voice = await call("startRecord", !!mic, q);
+    const r = await call("startRecord", !!mic, q);
+    const voice = r && typeof r === "object" ? r.voice : !!r;
+    if (r && r.limit) REC_LIMIT = r.limit;
     hideBusy();
+    if (REC_LIMIT < 3600) toast("This stick has room for about " + Math.round(REC_LIMIT / 60) + " minutes of recording", 4000);
     if (mic && !voice) toast("Recording without voice", 3000);
     go("remote");
   } catch (e) { hideBusy(); lostConnection(e); errorBox("Couldn't start recording", e.message); }
@@ -1274,12 +1277,12 @@ function recState(d) {
     const tick = () => {
       const sec = Math.min(REC_LIMIT, Math.floor((Date.now() - recStart) / 1000));
       $("recTitle").textContent = "Recording TV  " + fmtTime(sec) + " / " + fmtTime(REC_LIMIT);
-      $("recSub").textContent = voice + (REC_LIMIT - sec <= 20 ? " · stops automatically at 60:00" : "");
+      $("recSub").textContent = voice + (REC_LIMIT - sec <= 20 ? " · stops automatically at " + fmtTime(REC_LIMIT) : "");
     };
     tick(); recTimer = setInterval(tick, 500);
   } else if (d.state === "saving") {
     clearInterval(recTimer);
-    $("recTitle").textContent = "Saving video…"; $("recSub").textContent = "Copying the last piece from the TV and adding your voice. Longer videos take a minute.";
+    $("recTitle").textContent = "Saving video…"; $("recSub").textContent = d.detail || "Copying from the TV…";
     $("recStop").style.display = "none";
   } else {
     clearInterval(recTimer);
@@ -1350,7 +1353,7 @@ function mockBridge() {
     installUrl: (id, url, name) => { let p = 0; const t = setInterval(() => { p += 0.2; window.kkEvent("progress", { label: "Sending " + name + " to TV", done: p * 30e6, total: 30e6 }); if (p >= 1) { clearInterval(t); window.kkCb(id, true, "Success"); } }, 300); },
     pickAndInstall: id => later(id, false, "cancelled"), pickAndPush: id => later(id, false, "cancelled"),
     screenshot: id => later(id, false, "Preview only"),
-    startRecord: (id, mic) => { later(id, true, mic); setTimeout(() => window.kkEvent("rec", { state: "recording", voice: mic }), 700); },
+    startRecord: (id, mic) => { later(id, true, { voice: mic, limit: 2160 }); setTimeout(() => window.kkEvent("rec", { state: "recording", voice: mic }), 700); },
     stopRecord: () => { window.kkEvent("rec", { state: "saving" }); setTimeout(() => window.kkEvent("rec", { state: "saved", where: "Movies/KK Installer/KK-HowTo-2026-11-28-223000.mp4", share: true }), 1200); },
     isRecording: () => false, shareVideo: () => {}, playVideo: () => {}, installShared: id => later(id, true, "Success")
   };
