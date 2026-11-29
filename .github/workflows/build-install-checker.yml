@@ -1,0 +1,77 @@
+name: Build KK Install Checker
+
+# Builds the KK Install Checker TV app (install-checker/ folder) and publishes it under the fixed
+# release tag "install-checker", so its download address never changes:
+# https://github.com/kablekillers/Kable-Killers-Store/releases/download/install-checker/KK-Install-Checker.apk
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'install-checker/**'
+      - '.github/workflows/build-install-checker.yml'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: install-checker-build
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version
+        run: |
+          N=${{ github.run_number }}
+          echo "VERSION_CODE=$N" >> "$GITHUB_ENV"
+          echo "VERSION_NAME=1.$N" >> "$GITHUB_ENV"
+
+      - name: Signing key
+        env:
+          APP_KEYSTORE: ${{ secrets.APP_KEYSTORE }}
+        run: |
+          if [ -z "$APP_KEYSTORE" ]; then
+            echo "::error::The APP_KEYSTORE secret is missing."
+            exit 1
+          fi
+          echo "$APP_KEYSTORE" | base64 -d > "$RUNNER_TEMP/release.jks"
+          echo "KS_FILE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Build APK
+        working-directory: install-checker
+        env:
+          KS_PASS: dartball-scorebook
+          KS_ALIAS: scorebook
+        run: gradle --no-daemon assembleRelease
+
+      - name: Name the APK
+        run: |
+          mkdir -p dist
+          cp install-checker/app/build/outputs/apk/release/app-release.apk dist/KK-Install-Checker.apk
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: install-checker
+          name: KK Install Checker
+          make_latest: false
+          overwrite_files: true
+          body: |
+            Tries to install the latest Kable Killers TV on a Fire Stick / Android TV and shows the
+            exact reason if it can't (Fire TV itself only says "App not installed").
+          files: dist/KK-Install-Checker.apk
