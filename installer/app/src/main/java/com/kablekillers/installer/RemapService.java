@@ -25,11 +25,22 @@ public class RemapService extends AccessibilityService {
 
     private long lastSelectAt;   // last OK/Enter press: an app opened right after this was opened on purpose
     private long lastRedirectAt;
+    private String foreground = "";   // app currently on screen (home screens included)
+    private String intended = "";     // app the user opened on purpose; left alone until they leave it
+
+    /** Keyboards and system overlays pop up inside apps; they shouldn't count as switching apps. */
+    private static boolean isOverlay(String pkg) {
+        String p = pkg.toLowerCase(java.util.Locale.US);
+        return p.contains("inputmethod") || p.contains(".ime") || p.contains("keyboard")
+                || p.contains("systemui") || p.equals("android");
+    }
 
     /**
      * Fire TV handles its app buttons (Netflix, Prime Video...) inside the system, so the press
-     * itself never reaches us. Instead we notice the app opening without an OK press just before
-     * it (so it came from its remote button) and open the chosen app instead.
+     * itself never reaches us. Instead we notice the app coming to the front without an OK press
+     * just before it (so it came from its remote button) and open the chosen app instead.
+     * Apps often show a splash screen and then their main screen; once the user opened an app on
+     * purpose, it's left alone until they switch to something else.
      */
     @Override
     public void onAccessibilityEvent(AccessibilityEvent event) {
@@ -37,11 +48,26 @@ public class RemapService extends AccessibilityService {
         CharSequence cs = event.getPackageName();
         if (cs == null) return;
         String pkg = cs.toString();
-        for (String n : NOT_APPS) if (n.equals(pkg)) return;
+        if (isOverlay(pkg)) return;
+        if (pkg.equals(foreground)) return;          // another screen inside the same app
+        foreground = pkg;
         long now = System.currentTimeMillis();
-        SharedPreferences p = getSharedPreferences(PREFS, MODE_PRIVATE);
+        boolean onPurpose = now - lastSelectAt < 4000;
 
-        if (p.getBoolean("learn", false) && now - lastSelectAt > 2500) {
+        for (String n : NOT_APPS) {
+            if (n.equals(pkg)) {
+                intended = "";                        // back on the home screen / settings
+                return;
+            }
+        }
+        if (onPurpose) {
+            intended = pkg;                           // opened from the home screen with OK
+            return;
+        }
+        if (pkg.equals(intended)) return;              // came back to the app they chose
+
+        SharedPreferences p = getSharedPreferences(PREFS, MODE_PRIVATE);
+        if (p.getBoolean("learn", false)) {
             p.edit().putBoolean("learn", false).apply();
             Log.i(TAG, "LEARNEDAPP " + pkg);
             launchHome();
@@ -49,8 +75,9 @@ public class RemapService extends AccessibilityService {
         }
         String target = p.getString("r" + pkg, null);
         if (target == null || target.equals(pkg)) return;
-        if (now - lastSelectAt < 2500 || now - lastRedirectAt < 3000) return; // opened on purpose / just redirected
+        if (now - lastRedirectAt < 3000) return;
         lastRedirectAt = now;
+        intended = target;
         launch(target);
     }
 
