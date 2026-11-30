@@ -6,8 +6,101 @@
       "name": "Nebula",
       "description": "Media player for streams that need Nebula. Always installs the newest release from the developer.",
       "packageName": "com.nuvio.ckplayer",
-      "platforms": ["tv", "mobile"],
+      "platforms": [
+        "tv",
+        "mobile"
+      ],
       "apkUrl": "https://github.com/retrocodes12/nebula-android/releases/latest/download/Nebula.apk"
+    },
+    {
+      "id": "kk-tv",
+      "name": "Kable Killers TV",
+      "description": "Kable Killers media app for Fire TV, onn and Android TV.",
+      "apkUrl": "https://github.com/kablekillers/NuvioTV/releases/download/v1.1.17/Kable-Killers-TV-1.1.17.apk",
+      "platforms": [
+        "tv",
+        "mobile"
+      ]
+    },
+    {
+      "id": "kk-tv-firestick",
+      "name": "Kable Killers TV (Fire Stick)",
+      "description": "Smaller download for Fire Sticks, for when the full app says \"App not installed\".",
+      "apkUrl": "https://github.com/kablekillers/NuvioTV/releases/download/v1.1.17/Kable-Killers-TV-1.1.17-armeabi-v7a.apk",
+      "platforms": [
+        "tv",
+        "mobile"
+      ]
+    },
+    {
+      "id": "kk-sports",
+      "name": "Kable Killers Sports",
+      "description": "Kable Killers Sports app.",
+      "apkUrl": "https://github.com/kablekillers/Kable-Killers-Store/releases/download/sports-replacement-2026/KableKillersSports.apk",
+      "platforms": [
+        "tv",
+        "mobile"
+      ]
+    },
+    {
+      "id": "sportzx",
+      "name": "SportzX",
+      "description": "SportzX sports app.",
+      "apkUrl": "https://github.com/kablekillers/Kable-Killers-Store/releases/download/Sportszx-3.2/SportzX_3.2v.apk",
+      "platforms": [
+        "tv",
+        "mobile"
+      ]
+    },
+    {
+      "id": "tivimate",
+      "name": "TiviMate",
+      "description": "IPTV player.",
+      "apkUrl": "https://github.com/kablekillers/Kable-Killers-Store/releases/download/1.0/TiviMate.apk",
+      "platforms": [
+        "tv",
+        "mobile"
+      ]
+    },
+    {
+      "id": "ipvanish",
+      "name": "IPVanish",
+      "description": "VPN for Fire TV and Android.",
+      "apkUrl": "https://github.com/kablekillers/Kable-Killers-Store/releases/download/1.0/Ipvanish.apk",
+      "platforms": [
+        "tv",
+        "mobile"
+      ]
+    },
+    {
+      "id": "kk-installer",
+      "name": "KK Installer",
+      "description": "Install, uninstall and run ADB on Fire TV and onn from your Android phone. No PC needed.",
+      "apkUrl": "https://github.com/kablekillers/Kable-Killers-Store/releases/download/kk-installer-v1.29/KK-Installer-v1.29.apk",
+      "platforms": [
+        "tv",
+        "mobile"
+      ]
+    },
+    {
+      "id": "kk-install-checker",
+      "name": "KK Install Checker",
+      "description": "For a TV that says \"App not installed\": shows the real reason so Kable Killers can fix it.",
+      "apkUrl": "https://github.com/kablekillers/Kable-Killers-Store/releases/download/install-checker/KK-Install-Checker.apk",
+      "platforms": [
+        "tv",
+        "mobile"
+      ]
+    },
+    {
+      "id": "dartball-scorebook",
+      "name": "Dartball Scorebook",
+      "description": "Wisconsin dartball scorekeeper for Android phones and tablets.",
+      "apkUrl": "https://github.com/kablekillers/Kable-Killers-Store/releases/download/dartball-scorebook-v2.3/DartballScorebook-v2.3.apk",
+      "platforms": [
+        "tv",
+        "mobile"
+      ]
     }
   ]
 }
