@@ -230,6 +230,18 @@ public class MainActivity extends Activity {
             refreshInfo("Downloaded: " + apkName + " (" + mb(apk.length()) + ")\nFile: "
                     + parsed.packageName + " " + parsed.versionName + " (" + parsed.versionCode + ")");
 
+            // Installing needs room for the file plus the unpacked app (roughly 3x the file).
+            if (Build.VERSION.SDK_INT >= 26) {
+                try {
+                    android.os.storage.StorageManager sm = getSystemService(android.os.storage.StorageManager.class);
+                    long usable = sm.getAllocatableBytes(android.os.storage.StorageManager.UUID_DEFAULT);
+                    if (usable < apk.length() * 3) {
+                        refreshInfo(lastExtra + "\nWARNING: only " + mb(usable) + " usable; this install needs about "
+                                + mb(apk.length() * 3) + ". Free up space if it fails.");
+                    }
+                } catch (Exception ignored) { }
+            }
+
             // 4. Install it with Android's installer, which reports the exact reason on failure.
             show("Installing… (press INSTALL if Fire TV asks)", null);
             PackageInstaller installer = getPackageManager().getPackageInstaller();
@@ -406,8 +418,7 @@ public class MainActivity extends Activity {
     }
 
     private String readUrl(String url) throws Exception {
-        HttpURLConnection c = open(url);
-        c.setRequestProperty("Accept", "application/vnd.github+json");
+        HttpURLConnection c = open(url, "application/vnd.github+json");
         InputStream in = c.getInputStream();
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         byte[] buf = new byte[8192];
@@ -420,12 +431,18 @@ public class MainActivity extends Activity {
 
     /** Follows redirects by hand (GitHub downloads redirect to another host). */
     private static HttpURLConnection open(String url) throws Exception {
+        return open(url, null);
+    }
+
+    /** Headers must be set before getResponseCode() connects, so they're passed in here. */
+    private static HttpURLConnection open(String url, String accept) throws Exception {
         for (int hops = 0; hops < 6; hops++) {
             HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
             c.setInstanceFollowRedirects(false);
             c.setConnectTimeout(20000);
             c.setReadTimeout(60000);
             c.setRequestProperty("User-Agent", "KK-Install-Checker");
+            if (accept != null) c.setRequestProperty("Accept", accept);
             int code = c.getResponseCode();
             if (code >= 300 && code < 400) {
                 String next = c.getHeaderField("Location");
