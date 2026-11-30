@@ -2,6 +2,10 @@ package com.kablekillers.installcheck;
 
 import android.app.Activity;
 import android.app.PendingIntent;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.IntentFilter;
+import android.content.SharedPreferences;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageInstaller;
@@ -56,6 +60,18 @@ public class MainActivity extends Activity {
     private volatile boolean busy;
     private String version = "";
     private String apkName = "";
+    private ScrollView scroll;
+    private SharedPreferences prefs;
+    private boolean receiverOn;
+
+    /**
+     * Android's installer reports here. A broadcast always reaches this screen, even while the
+     * Fire TV / Google TV install screen is in front of it (the old way started a second, blank
+     * copy of the checker, so the reason never showed).
+     */
+    private final BroadcastReceiver statusReceiver = new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) { handleStatus(intent); }
+    };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -99,9 +115,20 @@ public class MainActivity extends Activity {
         info.setTypeface(Typeface.MONOSPACE);
         column.addView(info);
 
-        ScrollView scroll = new ScrollView(this);
+        scroll = new ScrollView(this);
         scroll.addView(column);
         setContentView(scroll);
+
+        prefs = getSharedPreferences("checker", MODE_PRIVATE);
+        IntentFilter filter = new IntentFilter(ACTION_STATUS);
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(statusReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+        else registerReceiver(statusReceiver, filter);
+        receiverOn = true;
+
+        // Show the last result again (e.g. if the TV closed the checker while installing).
+        String last = prefs.getString("last", "");
+        if (!last.isEmpty()) result.setText(last);
+        lastExtra = prefs.getString("lastExtra", "");
 
         refreshInfo(null);
         updatePermissionButton();
@@ -115,8 +142,15 @@ public class MainActivity extends Activity {
     }
 
     @Override
-    protected void onNewIntent(Intent intent) {
-        super.onNewIntent(intent);
+    protected void onDestroy() {
+        if (receiverOn) {
+            try { unregisterReceiver(statusReceiver); } catch (Exception ignored) { }
+            receiverOn = false;
+        }
+        super.onDestroy();
+    }
+
+    private void handleStatus(Intent intent) {
         if (intent == null || !ACTION_STATUS.equals(intent.getAction())) return;
         int status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
         String message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
@@ -125,6 +159,7 @@ public class MainActivity extends Activity {
             if (confirm != null) {
                 show("Press INSTALL on the next screen…", null);
                 try {
+                    confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                     startActivity(confirm);
                 } catch (Exception e) {
                     finish("FAILED: could not open the install screen (" + e + ")");
@@ -135,7 +170,8 @@ public class MainActivity extends Activity {
         if (status == PackageInstaller.STATUS_SUCCESS) {
             finish("INSTALLED OK: Kable Killers TV " + version + " is now on this device.");
         } else {
-            finish("FAILED: " + statusName(status) + "\n" + (message == null ? "(no message)" : message));
+            finish("FAILED: " + statusName(status) + "\n" + (message == null ? "(no message)" : message)
+                    + hint(status, message));
         }
     }
 
@@ -148,6 +184,8 @@ public class MainActivity extends Activity {
         }
         busy = true;
         checkButton.setEnabled(false);
+        lastExtra = "";
+        prefs.edit().remove("last").remove("lastExtra").apply();
         show("Finding the latest Kable Killers TV…", null);
         new Thread(new Runnable() {
             @Override public void run() { runCheck(); }
@@ -189,15 +227,14 @@ public class MainActivity extends Activity {
                         + "Android " + Build.VERSION.RELEASE + " rejected it before installing.");
                 return;
             }
-            refreshInfo("Downloaded: " + apkName + " (" + mb(apk.length()) + ")\nFile version: "
-                    + parsed.versionName + " (" + parsed.versionCode + ")");
+            refreshInfo("Downloaded: " + apkName + " (" + mb(apk.length()) + ")\nFile: "
+                    + parsed.packageName + " " + parsed.versionName + " (" + parsed.versionCode + ")");
 
             // 4. Install it with Android's installer, which reports the exact reason on failure.
             show("Installing… (press INSTALL if Fire TV asks)", null);
             PackageInstaller installer = getPackageManager().getPackageInstaller();
             PackageInstaller.SessionParams params =
                     new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
-            params.setAppPackageName(TV_PACKAGE);
             params.setSize(apk.length());
             int id = installer.createSession(params);
             PackageInstaller.Session session = installer.openSession(id);
@@ -210,11 +247,10 @@ public class MainActivity extends Activity {
                 session.fsync(out);
                 in.close();
                 out.close();
-                Intent status = new Intent(this, MainActivity.class).setAction(ACTION_STATUS)
-                        .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                Intent status = new Intent(ACTION_STATUS).setPackage(getPackageName());
                 int flags = PendingIntent.FLAG_UPDATE_CURRENT;
                 if (Build.VERSION.SDK_INT >= 31) flags |= PendingIntent.FLAG_MUTABLE;
-                PendingIntent pi = PendingIntent.getActivity(this, id, status, flags);
+                PendingIntent pi = PendingIntent.getBroadcast(this, id, status, flags);
                 session.commit(pi.getIntentSender());
             } finally {
                 session.close();
@@ -229,8 +265,14 @@ public class MainActivity extends Activity {
             @Override public void run() {
                 busy = false;
                 checkButton.setEnabled(true);
-                show(message, null);
+                result.setText(message);
+                prefs.edit().putString("last", message).putString("lastExtra", lastExtra).apply();
                 refreshInfo(null);
+                // Bring the reason into view and park the remote on the button.
+                scroll.post(new Runnable() {
+                    @Override public void run() { scroll.smoothScrollTo(0, Math.max(0, result.getTop() - dp(20))); }
+                });
+                checkButton.requestFocus();
             }
         });
     }
@@ -311,6 +353,22 @@ public class MainActivity extends Activity {
             show("Open Settings › My Fire TV › Developer options › Install unknown apps, "
                     + "and turn on KK Install Checker.", null);
         }
+    }
+
+    /** Plain-English next step for the common failures. */
+    private static String hint(int status, String message) {
+        String m = message == null ? "" : message.toUpperCase(Locale.US);
+        if (m.contains("UPDATE_INCOMPATIBLE") || m.contains("SIGNATURE") || status == PackageInstaller.STATUS_FAILURE_CONFLICT)
+            return "\n\nFIX: uninstall the old Kable Killers TV first, then press Check & install again.";
+        if (m.contains("VERSION_DOWNGRADE"))
+            return "\n\nFIX: a newer copy is already installed. Uninstall it first to put this one on.";
+        if (m.contains("INSUFFICIENT_STORAGE") || status == PackageInstaller.STATUS_FAILURE_STORAGE)
+            return "\n\nFIX: free up space (uninstall unused apps / clear cache), then try again.";
+        if (m.contains("NO_MATCHING_ABIS") || m.contains("OLDER_SDK") || status == PackageInstaller.STATUS_FAILURE_INCOMPATIBLE)
+            return "\n\nThis device's chip or Android version is too old for this build.";
+        if (status == PackageInstaller.STATUS_FAILURE_ABORTED)
+            return "\n\nThe install screen was closed or Cancel was pressed. Try again and press INSTALL.";
+        return "";
     }
 
     private static String statusName(int status) {
