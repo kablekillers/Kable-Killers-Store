@@ -467,11 +467,18 @@ jobs:
               raise SystemExit("Dartball Scorebook card not found exactly once on the store page")
           f.write_text(new)
           print(f"Store card now points to {url}")
+          import json
+          a = pathlib.Path("apps.json")
+          data = json.loads(a.read_text())
+          for app in data.get("apps", []):
+              if app.get("id") == "dartball-scorebook":
+                  app["apkUrl"] = url
+          a.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
           PY
-          if git diff --quiet -- index.html; then echo "Store page unchanged."; exit 0; fi
+          if git diff --quiet -- index.html apps.json; then echo "Store page unchanged."; exit 0; fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add index.html
+          git add index.html apps.json
           git commit -m "chore(store): Dartball Scorebook $VER"
           for i in 1 2 3; do git push && exit 0; git pull -q --rebase origin main; done
           exit 1
