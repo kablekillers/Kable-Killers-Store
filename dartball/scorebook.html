@@ -214,6 +214,60 @@ label.f{display:block;margin:10px 0 4px;font-size:13px;color:var(--muted);font-w
   .g-act .btn{min-height:54px;font-size:18px}
   .hide-xs{display:inline-flex}
 }
+
+/* ===== v2.4 landscape: scoreboard across the top, lineup | small board | controls ===== */
+.g-line{display:none}
+.g-side{display:contents}
+.iconbtn.snd.off{opacity:.55}
+.glu{list-style:none;margin:0;padding:0}
+.glu li{display:flex;align-items:baseline;gap:8px;padding:2px 6px;border-radius:8px;line-height:1.3}
+.glu .n{width:1.4em;text-align:right;color:var(--muted);font-family:"Barlow Condensed","Roboto Condensed",sans-serif-condensed;flex:none}
+.glu .pn{flex:1;min-width:0}
+.glu .ho{font-family:"Barlow Condensed","Roboto Condensed",sans-serif-condensed;color:var(--accent2);font-weight:700;flex:none}
+.glu li.up{background:rgba(240,119,46,.18);font-weight:700}
+.glu li.up .n{color:var(--accent)}
+.glt{font-family:"Barlow Condensed","Roboto Condensed",sans-serif-condensed;font-weight:700;font-size:1.05em;margin:0 0 4px 6px}
+@media (orientation:landscape) and (min-width:600px){
+  .game{--bs:min(calc(100dvh - var(--hdr,150px)), 36vw);
+    grid-template-columns:minmax(0,1fr) var(--bs) minmax(0,1.15fr);
+    grid-template-rows:auto auto minmax(0,1fr);
+    grid-template-areas:"top top top" "sb sb sb" "line board side";
+    align-items:stretch}
+  .g-top,.g-sb{min-width:0}
+  .g-sb{margin-bottom:6px}
+  .g-line{display:block;grid-area:line;overflow:auto;margin:0}
+  .g-board{grid-area:board;align-self:start}
+  .g-side{grid-area:side;display:flex;flex-direction:column;min-height:0;overflow:hidden}
+  .g-side .card{margin-bottom:6px}
+  .g-side .g-act{margin-top:auto}
+  .g-side .g-info{grid-template-columns:1fr;gap:0}
+  .g-side .g-deck .deck.batting{display:none}       /* the lineup card already shows who's on deck */
+  .g-side .g-deck .deck{flex-direction:column;gap:0}
+  .g-side .g-deck .deck .who{max-width:none}
+  .g-side .g-deck .deck .ps{white-space:normal}
+  .game.is-final{grid-template-areas:"top top top" "sb sb sb" "board board side";grid-template-rows:auto auto minmax(0,1fr)}
+  .game.is-final .g-board{width:auto;justify-self:center;max-width:520px}
+  .g-act .btn{min-height:38px}
+}
+@media (orientation:landscape) and (min-width:600px) and (max-height:559px){
+  .game{--hdr:118px}
+  .glu{font-size:13px}.glu li{padding:0 4px;line-height:1.2}.glt{font-size:14px;margin-bottom:2px}
+  .g-line{padding:4px 4px}
+  .g-side .g-deck{display:none}
+}
+@media (orientation:landscape) and (min-width:600px) and (min-height:560px){
+  .game{--hdr:190px;--bs:min(calc(100dvh - var(--hdr)), 36vw)}
+  .glu{font-size:19px}.glu li{padding:4px 8px}.glt{font-size:21px}
+  .g-side .g-status{padding:8px 14px}
+  .g-side .inn{font-size:26px}.g-side .mini{width:54px;height:54px}
+  .g-side .batter .num{font-size:30px;width:34px}.g-side .batter .nm{font-size:24px}
+  .g-side .chip{padding:10px 2px;font-size:18px}
+  .g-act .btn{min-height:46px;font-size:16px}
+}
+/* battery: no shadows/blur on the scoring screen; skip animations if the phone asks for less motion */
+.game .card{box-shadow:none}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+
 .night{font-family:"Barlow Condensed","Roboto Condensed",sans-serif-condensed;color:var(--accent2);font-weight:700;margin-left:6px;padding:0 8px;border-radius:8px;background:rgba(240,119,46,.14);font-size:.85em;vertical-align:middle}
 </style>
 </head>
@@ -254,7 +308,7 @@ function currentBatter(g){const k=battingKey(g), L=g.lineup[k]; return L.length?
 function dueUp(g, k, count){const L=g.lineup[k]; const out=[]; for(let i=0;i<count&&L.length;i++) out.push(L[(g.next[k]+i)%L.length]); return out}
 function totals(g){const s=a=>a.reduce((x,y)=>x+(y||0),0); return {away:s(g.score.away), home:s(g.score.home)}}
 function snapshot(g){const c=deep(g); delete c.undo; return c}
-function pushUndo(g, label){g.undo.push({label, state:snapshot(g)}); if(g.undo.length>300) g.undo.shift()}
+function pushUndo(g, label){g.undo.push({label, state:snapshot(g)}); if(g.undo.length>120) g.undo.shift()}
 function undo(g){const u=g.undo.pop(); if(!u) return null; const keep=g.undo; Object.assign(g, u.state); g.undo=keep; return u.label}
 
 /* settings-dependent mapping of the CC result */
@@ -354,6 +408,8 @@ function sideOf(game, tid){ return game.awayId===tid ? 'away' : 'home' }
 function sidesForGame(n, matchAwayId, matchHomeId){ return n%2===0 ? {awayId:matchHomeId, homeId:matchAwayId} : {awayId:matchAwayId, homeId:matchHomeId} }
 /* Hits and outs for one batter across a set of games (walks count as neither) */
 function hitsOuts(games, pid){ let h=0,o=0; for(const g of games) for(const pa of g.pas){ if(pa.pid!==pid) continue; const R=RESULTS[pa.eff]; if(R.hit) h++; else if(pa.eff!=='BB') o++; } return {h,o} }
+/* "1-2" = 1 hit in 2 at-bats tonight (walks and sac flies are not at-bats) */
+function hab(games, pid){ const x=hitsOuts(games,pid); return `${x.h}-${x.h+x.o}` }
 function continueOrder(prevGame, k){
   const L = prevGame.lineup[k]; if(!L.length) return [];
   const s = prevGame.next[k]%L.length;
@@ -400,8 +456,13 @@ function uid(){return Math.random().toString(36).slice(2,9)+Date.now().toString(
 function fresh(){return {v:1, savedAt:0, settings:deep(DEFAULT_SETTINGS), teams:{}, matches:{}, currentMatchId:null}}
 function load(){try{const s=localStorage.getItem(LS_KEY); if(!s) return null; const o=JSON.parse(s); o.settings=Object.assign(deep(DEFAULT_SETTINGS),o.settings||{}); migrate(o.settings); return o}catch(e){return null}}
 function migrate(st){ if((st.rulesV||0)<2){ st.ccEffect='OUT'; st.sacRule='fly'; st.rulesV=2 } }
+function trimUndo(){
+  for(const m of Object.values(S.matches)){ const last=m.games.length-1;
+    m.games.forEach((g,i)=>{ if(g.undo && g.undo.length && !(m.id===S.currentMatchId && i===last)) g.undo=[] }); }
+}
 function save(){
   S.savedAt=Date.now();
+  if(!save.n || ++save.n>25){ save.n=1; trimUndo() }
   try{localStorage.setItem(LS_KEY, JSON.stringify(S))}catch(e){}
   queueCloud();
 }
@@ -463,6 +524,45 @@ async function flushCloud(){
   if(cloud.pending){cloud.pending=false; flushCloud()}
 }
 async function cloudDeleteMatch(mid){ if(!cloud.db) return; try{ await cloud.db.collection('data/users/'+cloud.uid).doc('m_'+mid).delete() }catch(e){} }
+
+
+/* ===== Sound effects =====
+   Built-in sounds are made on the fly (no files, nothing runs between plays).
+   Each event can be swapped for a clip the user picks from their phone; clips are
+   kept in their own storage slot so they never slow down saving the scorebook. */
+const SND=(()=>{
+  const KEY='dartball-sounds-v1';
+  const EVENTS={cc:'Chicken coop', ob:'Off board (OB)', k:'Strikeout'};
+  let ctx=null, custom=null, cache={};
+  const loadCustom=()=>{ if(custom) return custom; try{custom=JSON.parse(localStorage.getItem(KEY)||'{}')}catch(e){custom={}} return custom };
+  const muted=()=>!!settings().muted;
+  function ac(){ if(!ctx){ const C=window.AudioContext||window.webkitAudioContext; if(!C) return null; ctx=new C() } if(ctx.state==='suspended') ctx.resume(); return ctx }
+  // put the audio hardware back to sleep when idle (saves battery)
+  let idle; function sleepSoon(ms){ clearTimeout(idle); idle=setTimeout(()=>{ try{ctx&&ctx.state==='running'&&ctx.suspend()}catch(e){} }, ms+400) }
+  function tone(c,t,f1,f2,dur,type,vol){
+    const o=c.createOscillator(), g=c.createGain(); o.type=type||'square';
+    o.frequency.setValueAtTime(f1,t); o.frequency.exponentialRampToValueAtTime(f2,t+dur);
+    g.gain.setValueAtTime(0.0001,t); g.gain.exponentialRampToValueAtTime(vol||0.25,t+0.01); g.gain.exponentialRampToValueAtTime(0.0001,t+dur);
+    o.connect(g).connect(c.destination); o.start(t); o.stop(t+dur+0.02);
+  }
+  const BUILTIN={
+    cc(c){ const t=c.currentTime; // bawk-bawk-ba-GAWK
+      [[0,620,900,.09],[.13,640,920,.09],[.27,600,860,.08],[.38,700,1300,.28]].forEach(([d,a,b,l])=>{tone(c,t+d,a,b,l,'sawtooth',.18);tone(c,t+d,a*2.01,b*2,l,'square',.05)}); return 700 },
+    ob(c){ const t=c.currentTime; tone(c,t,520,180,.45,'triangle',.3); return 500 },        // "whoosh — just a bit outside"
+    k(c){ const t=c.currentTime; [[0,392],[.16,330],[.32,262]].forEach(([d,f])=>tone(c,t+d,f,f*.98,.22,'square',.16)); return 600 } // three-note "strike three"
+  };
+  function play(ev){
+    if(muted()) return;
+    const clip=loadCustom()[ev];
+    if(clip){ try{ const a=cache[ev]||(cache[ev]=new Audio(clip.data)); a.currentTime=0; a.play().catch(()=>{}); }catch(e){} return }
+    const c=ac(); if(!c||!BUILTIN[ev]) return; sleepSoon(BUILTIN[ev](c));
+  }
+  function toggle(){ settings().muted=!muted(); save() }
+  function setClip(ev,name,data){ const cu=loadCustom(); if(data) cu[ev]={name,data}; else delete cu[ev]; delete cache[ev];
+    try{ localStorage.setItem(KEY, JSON.stringify(cu)); return true }catch(e){ delete cu[ev]; return false } }
+  function preview(ev){ const was=settings().muted; settings().muted=false; play(ev); settings().muted=was }
+  return {play,muted,toggle,setClip,preview,EVENTS,clips:loadCustom};
+})();
 
 /* ===== UI helpers ===== */
 const $app=document.getElementById('app'), $layer=document.getElementById('layer');
@@ -870,8 +970,11 @@ function renderGame(){
   const outDots=[0,1].map(i=>`<span class="dot ${i<g.outs?'on':''}"></span>`).join('');
   const final=g.status==='final';
   $app.innerHTML=`<div class="game ${final?'is-final':''}">
-    <div class="g-top">${topbar(`Game ${g.n} of ${m.games_total}`,true,`<button class="iconbtn" id="menu" aria-label="Menu">⋯</button>`)}</div>
+    <div class="g-top">${topbar(`Game ${g.n} of ${m.games_total}`,true,`<button class="iconbtn snd ${SND.muted()?'off':''}" id="mute" aria-label="${SND.muted()?'Unmute':'Mute'} sounds">${SND.muted()?'🔇':'🔊'}</button><button class="iconbtn" id="menu" aria-label="Menu">⋯</button>`)}</div>
     <div class="g-sb card">${scoreboard(g,m)}</div>
+    <div class="g-board">${final?finalCard(g,m):`<div class="boardwrap">${boardSVG()}<div class="flash"><span id="fl"></span></div></div>`}</div>
+    ${final?'':`<div class="card g-line">${lineupList(g,m)}</div>`}
+    <div class="g-side">
     ${final?'':`<div class="g-info">
       <div class="card g-status">
         <div class="inn">${g.half===0?'▲':'▼'} ${ordinal(g.inning)}</div>
@@ -880,11 +983,10 @@ function renderGame(){
       </div>
       <button class="card batter" id="batcard">
         <div class="num">${L.indexOf(bat)+1}</div>
-        <div class="grow" style="min-width:0"><div class="muted small ell">${esc(teamName(k==='away'?g.awayId:g.homeId))} batting</div><div class="nm ell">${esc(pname(bat))} <span class="night" title="Hits–outs tonight">${(x=>`${x.h}-${x.o}`)(hitsOuts(m.games,bat))}</span></div></div>
+        <div class="grow" style="min-width:0"><div class="muted small ell">${esc(teamName(k==='away'?g.awayId:g.homeId))} batting</div><div class="nm ell">${esc(pname(bat))} <span class="night" title="Hits for at-bats tonight">${hab(m.games,bat)}</span></div></div>
         <span class="btn sm hide-xs">Order</span></button>
     </div>
     <div class="card g-deck">${deckLines(g,m)}</div>`}
-    <div class="g-board">${final?finalCard(g,m):`<div class="boardwrap">${boardSVG()}<div class="flash"><span id="fl"></span></div></div>`}</div>
     ${final?'':`<div class="g-chips">
       <div class="chips">
         <button class="chip ball" data-c="B">Ball</button><button class="chip str" data-c="S">Strike</button><button class="chip foul" data-c="F">Foul</button><button class="chip out" data-c="OUT">Out</button><button class="chip out" data-c="OB">OB</button><button class="chip out" data-c="CC">${esc(ccLabel())}</button>
@@ -899,6 +1001,7 @@ function renderGame(){
       <button class="btn" id="order">Lineups</button>
       <button class="btn" id="box">Box score</button>
     </div>
+    </div>
   </div>`;
   bindBack(()=>go('home'));
   const q=s=>$app.querySelector(s);
@@ -909,16 +1012,23 @@ function renderGame(){
   if(q('#batcard')) q('#batcard').onclick=()=>openLineup('live');
   q('#box').onclick=()=>go('stats',{scope:'match', mid:m.id, gi:g.n-1, back:'game'});
   q('#menu').onclick=()=>gameMenu(g,m);
+  q('#mute').onclick=()=>{ SND.toggle(); const b=q('#mute'), off=SND.muted(); b.textContent=off?'🔇':'🔊'; b.classList.toggle('off',off); b.setAttribute('aria-label',(off?'Unmute':'Mute')+' sounds'); toast(off?'Sounds off':'Sounds on') };
   if(final) bindFinal(g,m);
 }
 function deckLines(g,m){
   const bk=battingKey(g), ok=bk==='away'?'home':'away';
-  const fmt=pid=>{const x=hitsOuts(m.games,pid); return `${esc(pname(pid))} <span class="ho">${x.h}-${x.o}</span>`};
+  const fmt=pid=>`${esc(pname(pid))} <span class="ho">${hab(m.games,pid)}</span>`;
   const onDeck=dueUp(g,bk,3).slice(1);              // after the current batter
   const nextUp=dueUp(g,ok,3);                       // leads off the next half
   const tn=k=>esc(teamName(k==='away'?g.awayId:g.homeId));
   return `<div class="deck batting"><span class="who">▸ ${tn(bk)} on deck</span><span class="ps">${onDeck.map(fmt).join(' · ')||'—'}</span></div>
     <div class="deck"><span class="who">${tn(ok)} up next</span><span class="ps">${nextUp.map(fmt).join(' · ')||'—'}</span></div>`;
+}
+/* whole batting-team lineup with tonight's hits-for-at-bats; current batter highlighted */
+function lineupList(g,m){
+  const k=battingKey(g), L=g.lineup[k], cur=L.length? g.next[k]%L.length : -1;
+  const rows=L.map((pid,i)=>`<li class="${i===cur?'up':''}"><span class="n">${i+1}</span><span class="pn ell">${esc(pname(pid))}</span><span class="ho">${hab(m.games,pid)}</span></li>`).join('');
+  return `<div class="glt ell">${esc(teamName(k==='away'?g.awayId:g.homeId))} <span class="muted">batting</span></div><ol class="glu">${rows}</ol>`;
 }
 function finalCard(g,m){
   const t=totals(g); const w=t.away>t.home?g.awayId:g.homeId;
@@ -943,6 +1053,7 @@ function score(code){
   const before={inning:g.inning, half:g.half};
   const res=apply(g, code, st); if(!res) return;
   buzz(code==='HR'?[20,40,20]:14);
+  if(res.pa){ const r=res.pa.r; if(r==='CC') SND.play('cc'); else if(r==='OB') SND.play('ob'); else if(r==='K') SND.play('k'); }
   let msg = res.pitch || resLabel(res.pa.r);
   if(res.pa && res.pa.runs.length) msg += ` · ${res.pa.runs.length} run${res.pa.runs.length>1?'s':''}`;
   if(res.pa && res.pa.r==='DP' && res.pa.outs===2) msg='Double Play';
@@ -1142,6 +1253,11 @@ function renderSettings(){
     <div class="card"><h3>Look</h3>
       ${sel('theme',[['dark','Night (dark)'],['light','Day (light)']],s.theme)}
     </div>
+    <div class="card"><h3>Sounds</h3>
+      <label class="row small" style="gap:8px;margin-bottom:10px"><input type="checkbox" id="sndOn" ${s.muted?'':'checked'} style="width:auto"> Play sound effects (also on the 🔊 button while scoring)</label>
+      <p class="muted small" style="margin:0 0 8px">Each sound has a built-in version. Tap <b>Choose clip</b> to use your own audio file instead (MP3, M4A, WAV — short clips work best, under 1 MB).</p>
+      <div id="sndList"></div>
+    </div>
     <div class="card"><h3>League rules</h3>
       <div class="grid2">
         <div><label class="f">Innings</label><input id="innings" type="number" min="1" max="15" value="${s.innings}"></div>
@@ -1169,6 +1285,7 @@ function renderSettings(){
   </div>`;
   bindBack();
   const q=s2=>$app.querySelector(s2);
+  bindSounds();
   ['theme','foulRule','ccEffect','sacRule'].forEach(id=>q('#'+id).onchange=e=>{s[id]=e.target.value; save(); render()});
   ['innings','games','strikesForK','ballsForWalk'].forEach(id=>q('#'+id).onchange=e=>{const v=parseInt(e.target.value); if(v>0){s[id]=v; save()}});
   ['ccShort','ccName'].forEach(id=>q('#'+id).onchange=e=>{s[id]=e.target.value.trim()||DEFAULT_SETTINGS[id]; save(); render()});
@@ -1184,6 +1301,23 @@ function renderSettings(){
     el.querySelector('[data-x]').onclick=closeSheet; el.querySelector('[data-ok]').onclick=()=>{const t=el.querySelector('#bt').value; closeSheet(); restore(t)}});
   if(q('#upd')) q('#upd').onclick=()=>checkForUpdate(true);
   q('#wipe').onclick=()=>ask('Erase everything?','All teams, matches and stats on this device and in your account copy are deleted. Save a backup first if unsure.','Erase',()=>{const ids=Object.keys(S.matches); S=fresh(); S.savedAt=Date.now(); save(); queueCloud(true); ids.forEach(cloudDeleteMatch); go('home')},true);
+}
+function bindSounds(){
+  const box=$app.querySelector('#sndList'); if(!box) return;
+  const draw=()=>{ const cl=SND.clips();
+    box.innerHTML=Object.entries(SND.EVENTS).map(([ev,lab])=>`<div class="row" style="gap:8px;margin-bottom:8px;align-items:center">
+      <div class="grow" style="min-width:0"><div style="font-weight:600">${esc(lab)}</div><div class="muted small ell">${cl[ev]?esc(cl[ev].name):'Built-in sound'}</div></div>
+      <button class="btn sm" data-p="${ev}">▶</button>
+      <label class="btn sm">Choose clip<input type="file" accept="audio/*" data-f="${ev}" style="display:none"></label>
+      ${cl[ev]?`<button class="btn sm ghost" data-d="${ev}">Reset</button>`:''}</div>`).join('');
+    box.querySelectorAll('[data-p]').forEach(b=>b.onclick=()=>SND.preview(b.dataset.p));
+    box.querySelectorAll('[data-d]').forEach(b=>b.onclick=()=>{SND.setClip(b.dataset.d); draw(); toast('Back to the built-in sound')});
+    box.querySelectorAll('[data-f]').forEach(inp=>inp.onchange=()=>{ const f=inp.files[0]; if(!f) return;
+      if(f.size>1.5e6) return toast('That clip is too big — pick one under about 1 MB');
+      const r=new FileReader(); r.onload=()=>{ if(SND.setClip(inp.dataset.f, f.name, r.result)){ draw(); SND.preview(inp.dataset.f); toast('Sound saved') } else toast('Not enough room for that clip — try a shorter one') }; r.readAsDataURL(f) });
+  };
+  draw();
+  const on=$app.querySelector('#sndOn'); if(on) on.onchange=()=>{ settings().muted=!on.checked; save() };
 }
 function restore(text){
   try{const o=JSON.parse(text); if(!o||!o.teams||!o.matches) throw 0;

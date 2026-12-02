@@ -188,6 +188,7 @@ jobs:
                   s.setAllowFileAccess(false);
                   s.setAllowContentAccess(true);
                   s.setTextZoom(100);
+                  s.setMediaPlaybackRequiresUserGesture(false); // sound effects
                   s.setSupportMultipleWindows(false);
           
                   web.addJavascriptInterface(new Bridge(), "AndroidApp");
@@ -216,7 +217,7 @@ jobs:
                           i.addCategory(Intent.CATEGORY_OPENABLE);
                           i.setType("*/*");
                           try {
-                              startActivityForResult(Intent.createChooser(i, "Choose backup file"), REQ_OPEN);
+                              startActivityForResult(Intent.createChooser(i, "Choose file"), REQ_OPEN);
                           } catch (ActivityNotFoundException e) {
                               fileCallback = null;
                               return false;
@@ -235,7 +236,22 @@ jobs:
                   super.onSaveInstanceState(outState);
                   web.saveState(outState);
               }
-          
+
+              // Battery: stop the page's timers and rendering while the app is in the background.
+              @Override
+              protected void onPause() {
+                  super.onPause();
+                  web.onPause();
+                  web.pauseTimers();
+              }
+
+              @Override
+              protected void onResume() {
+                  super.onResume();
+                  web.resumeTimers();
+                  web.onResume();
+              }
+
               @Override
               public void onBackPressed() {
                   web.evaluateJavascript("(window.appBack && window.appBack()) ? 'y' : 'n'", value -> {
