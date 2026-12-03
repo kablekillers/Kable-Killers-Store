@@ -16,7 +16,7 @@
       "id": "kk-tv",
       "name": "Kable Killers TV",
       "description": "Kable Killers media app for Fire TV, onn and Android TV.",
-      "apkUrl": "https://github.com/kablekillers/NuvioTV/releases/download/v1.1.17/Kable-Killers-TV-1.1.17.apk",
+      "apkUrl": "https://github.com/kablekillers/NuvioTV/releases/download/v1.1.22/Kable-Killers-TV-1.1.22.apk",
       "platforms": [
         "mobile"
       ]
@@ -25,7 +25,7 @@
       "id": "kk-tv-firestick",
       "name": "Kable Killers TV (Fire Stick)",
       "description": "Smaller download for Fire Sticks, for when the full app says \"App not installed\".",
-      "apkUrl": "https://github.com/kablekillers/NuvioTV/releases/download/v1.1.17/Kable-Killers-TV-1.1.17-armeabi-v7a.apk",
+      "apkUrl": "https://github.com/kablekillers/NuvioTV/releases/download/v1.1.22/Kable-Killers-TV-1.1.22-armeabi-v7a.apk",
       "platforms": [
         "mobile"
       ]
