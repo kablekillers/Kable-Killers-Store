@@ -1086,6 +1086,7 @@ function gameMenu(g,m){
     <div class="list">
       <button class="item" style="width:100%" data-a="stats">Match stats (all games so far)</button>
       <button class="item" style="width:100%" data-a="end">End game now (final score as is)</button>
+      ${g.status==='live'?`<button class="item" style="width:100%" data-a="swap">⇅ Swap home / away (${esc(teamName(g.awayId))} bats last)</button>`:''}
       <button class="item" style="width:100%" data-a="redo">Restart this game (clear all results)</button>
       <button class="item" style="width:100%" data-a="home">Back to home</button>
     </div><button class="btn block ghost" data-x style="margin-top:8px">Close</button>`, el=>{
@@ -1095,6 +1096,13 @@ function gameMenu(g,m){
       if(a==='stats') go('stats',{scope:'match',mid:m.id,gi:'all',back:'game'});
       if(a==='home') go('home');
       if(a==='end') ask('End game now?','The current score becomes final. You can undo this.','End game',()=>{pushUndoLabel(g,'end game'); finishNow(g); rememberLineups(g); save(); renderGame()});
+      if(a==='swap'){
+        const doSwap=()=>{ const ng=newGame(g.n,g.homeId,g.awayId,g.lineup.home,g.lineup.away); ng.status='live';
+          if(!g.pas.length) ng.next={away:g.next.home||0, home:g.next.away||0};
+          m.games[m.games.length-1]=ng; save(); renderGame(); toast(`${teamName(ng.homeId)} is home · bats last`) };
+        if(!g.pas.length) doSwap();
+        else ask('Swap home / away?',`${g.pas.length} result${g.pas.length>1?'s':''} already scored in this game will be cleared so the game can start over with ${teamName(g.homeId)} batting first. Lineups are kept.`,'Swap & restart',doSwap,true);
+      }
       if(a==='redo') ask('Restart game?','All results in this game are cleared. Lineups are kept.','Restart',()=>{const ng=newGame(g.n,g.awayId,g.homeId,g.lineup.away,g.lineup.home); ng.status='live'; m.games[m.games.length-1]=ng; save(); renderGame()},true);
     });
   });
